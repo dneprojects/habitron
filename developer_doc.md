@@ -25,8 +25,13 @@ the next good update or setup); the remedy is "Kopplung zurücksetzen" in the hu
 app, whose new discovery updates and reloads the entry. The hub reports
 `software: pairing: true` in its info (`HbtnCoordinator.hub_pairs`); an app hub
 without it and an entry without secret raises `hub_update_for_pairing_<entry>`
-(warning) instead of a version compare, which beta versions would break. Tests
-in `tests/components/habitron/test_pairing.py`.
+(warning) instead of a version compare, which beta versions would break.
+Reconfigure and options flow probe a paired entry with its secret
+(`validate_input(..., secret)` → `_async_validate_paired`, signed hub info
+instead of the unsigned `test_connection`); the options flow now merges its
+input into the entry data instead of replacing it, which dropped the secret. A
+hub without LAN port reports no MAC: its local entry is paired all the same, a
+new entry needs the MAC. Tests in `tests/components/habitron/test_pairing.py`.
 
 ## v3.4.8
 

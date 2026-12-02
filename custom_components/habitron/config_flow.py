@@ -35,7 +35,7 @@ from .const import (
     SEA_ID,
 )
 from .coordinator import HabitronConfigEntry
-from .pairing import clean_mac, valid_secret
+from .pairing import clean_mac, entry_secret, valid_secret
 from .sea import SEA_NAME
 
 _LOGGER = logging.getLogger(__name__)
@@ -93,8 +93,14 @@ async def _async_hub_mac(host: str) -> str | None:
     return cleaned or None
 
 
-async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
-    """Validate the user input allows us to connect."""
+async def validate_input(
+    hass: HomeAssistant, data: dict[str, Any], secret: bytes | None = None
+) -> dict[str, Any]:
+    """Validate the user input allows us to connect.
+
+    With the pairing secret of an entry the probe signs its commands: a
+    paired hub refuses unsigned ones.
+    """
 
     # 1. Local IP Check
     own_ips = await _own_ips(hass)
@@ -112,6 +118,9 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
     if host_to_test == CONF_DEFAULT_HOST:
         # Resolve the sentinel to a concrete address for the probe.
         host_to_test = await network.async_get_source_ip(hass)
+
+    if secret is not None:
+        return await _async_validate_paired(host_to_test, secret)
 
     # 2. Connection Test
     try:
@@ -140,6 +149,22 @@ async def validate_input(hass: HomeAssistant, data: dict[str, Any]) -> dict[str,
         "title": host_name or host_to_test,
         "mac": await _async_hub_mac(host_to_test),
     }
+
+
+async def _async_validate_paired(host: str, secret: bytes) -> dict[str, Any]:
+    """Connection test of a paired entry: read the hub info signed."""
+    try:
+        info = await _async_hub_info(host, secret)
+    except socket.gaierror as exc:
+        raise HostNotFound from exc
+    except (OSError, TimeoutError, HabitronError) as exc:
+        _LOGGER.error("Connection error: %s", exc)
+        raise CannotConnect from exc
+    try:
+        mac: str | None = clean_mac(str(info["hardware"]["network"]["lan mac"]))
+    except KeyError, TypeError:
+        mac = None
+    return {"title": _hub_name(info) or host, "mac": mac or None}
 
 
 class UDPDiscoveryProtocol(asyncio.DatagramProtocol):
@@ -239,11 +264,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """
         mac = clean_mac(str(config.get("mac", "")))
         secret = config.get("secret")
-        if not mac or not valid_secret(secret):
+        if not valid_secret(secret):
             return self.async_abort(reason="invalid_discovery")
         update = {KEY_PAIRING: secret}
-        await self.async_set_unique_id(mac)
-        self._abort_if_unique_id_configured(updates=update)
+        if mac:  # a hub without LAN port reports none
+            await self.async_set_unique_id(mac)
+            self._abort_if_unique_id_configured(updates=update)
         # An older entry may carry another unique id (serial, host). There is
         # one hub app per Home Assistant, so the local entry is this hub.
         local = [
@@ -253,12 +279,13 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             and entry.data.get(CONF_HOST) == CONF_DEFAULT_HOST
         ]
         if len(local) == 1:
+            if mac:
+                self.hass.config_entries.async_update_entry(local[0], unique_id=mac)
             return self.async_update_reload_and_abort(
-                local[0],
-                unique_id=mac,
-                data_updates=update,
-                reason="already_configured",
+                local[0], data_updates=update, reason="already_configured"
             )
+        if not mac:
+            return self.async_abort(reason="invalid_discovery")
         self._hub_pairing = {
             CONF_HOST: CONF_DEFAULT_HOST,
             KEY_TOKEN: "",
@@ -621,7 +648,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             try:
-                await validate_input(self.hass, user_input)
+                await validate_input(self.hass, user_input, entry_secret(existing))
             except CannotConnect:
                 errors["base"] = "cannot_connect"
             except HostNotFound:
@@ -659,13 +686,15 @@ class MyOptionsFlowHandler(config_entries.OptionsFlow):
 
         if user_input is not None:
             try:
-                await validate_input(self.hass, user_input)
+                await validate_input(
+                    self.hass, user_input, entry_secret(self.config_entry)
+                )
 
-                # Update Config Entry Data (Host/IP)
+                # Update Config Entry Data (Host/IP); the pairing stays.
                 # Note: Host change in OptionsFlow needs reload normally
                 self.hass.config_entries.async_update_entry(
                     self.config_entry,
-                    data=user_input,
+                    data={**self.config_entry.data, **user_input},
                 )
                 await self.hass.config_entries.async_reload(self.config_entry.entry_id)
                 return self.async_create_entry(title="", data={})

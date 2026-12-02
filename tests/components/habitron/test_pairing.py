@@ -1,5 +1,6 @@
 """Tests for the pairing with the SmartHub app (discovery, secret, issues)."""
 
+import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from habitron_client import HabitronAuthError, HabitronConnectionError
@@ -7,6 +8,12 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.habitron import pairing
+from custom_components.habitron.config_flow import (
+    CannotConnect,
+    HostNotFound,
+    _async_validate_paired,
+    validate_input,
+)
 from custom_components.habitron.const import (
     CONF_DEFAULT_HOST,
     DOMAIN,
@@ -286,3 +293,114 @@ async def test_hub_info_tells_whether_it_pairs(
     coord._client.get_smhub_info = AsyncMock(return_value=info)
     await coord._async_read_hub_info()
     assert coord.hub_pairs is pairs
+
+
+# ---------- paired entries in the other flows ----------
+
+
+async def test_discovery_without_mac_pairs_the_local_entry(
+    hass: HomeAssistant, setup_homeassistant: None
+) -> None:
+    """A hub without LAN port reports no MAC; its local entry is paired."""
+    local = MockConfigEntry(
+        domain=DOMAIN, unique_id="HBT-1", data={CONF_HOST: CONF_DEFAULT_HOST}
+    )
+    local.add_to_hass(hass)
+    with patch.object(hass.config_entries, "async_schedule_reload"):
+        result = await _discover(hass, _discovery(mac=""))
+    assert result["reason"] == "already_configured"
+    assert local.data[KEY_PAIRING] == SECRET
+    assert local.unique_id == "HBT-1"
+
+
+@pytest.mark.parametrize(
+    ("raised", "error"),
+    [
+        (OSError("down"), CannotConnect),
+        (HabitronAuthError("refused"), CannotConnect),
+        (socket.gaierror("dns"), HostNotFound),
+    ],
+)
+async def test_validate_paired_errors(raised: Exception, error: type) -> None:
+    """Probe errors of a paired entry map like the unsigned ones."""
+    with (
+        patch(
+            "custom_components.habitron.config_flow._async_hub_info",
+            new=AsyncMock(side_effect=raised),
+        ),
+        pytest.raises(error),
+    ):
+        await _async_validate_paired(MOCK_HOST, bytes(range(32)))
+
+
+@pytest.mark.parametrize(
+    ("info", "expected"),
+    [
+        (MOCK_SMHUB_INFO, {"title": "smarthub", "mac": MOCK_UID}),
+        ({}, {"title": MOCK_HOST, "mac": None}),
+    ],
+)
+async def test_validate_paired_reads_name_and_mac(info: dict, expected: dict) -> None:
+    """Title and MAC come from the signed hub info."""
+    hub_info = AsyncMock(return_value=info)
+    with patch("custom_components.habitron.config_flow._async_hub_info", new=hub_info):
+        assert await _async_validate_paired(MOCK_HOST, bytes(range(32))) == expected
+    assert hub_info.await_args.args == (MOCK_HOST, bytes(range(32)))
+
+
+async def test_validate_input_signs_for_a_paired_entry(hass: HomeAssistant) -> None:
+    """With a secret the unsigned connection test is skipped."""
+    probe = AsyncMock(return_value={"title": "t", "mac": None})
+    unsigned = AsyncMock()
+    with (
+        patch(
+            "custom_components.habitron.config_flow._async_validate_paired", new=probe
+        ),
+        patch("custom_components.habitron.config_flow.test_connection", new=unsigned),
+        patch(
+            "custom_components.habitron.config_flow.network.async_get_enabled_source_ips",
+            new=AsyncMock(return_value=["192.168.1.10"]),
+        ),
+    ):
+        data = {CONF_HOST: "192.168.1.10"}
+        assert await validate_input(hass, data, bytes(range(32))) == probe.return_value
+    assert data[CONF_HOST] == CONF_DEFAULT_HOST
+    unsigned.assert_not_awaited()
+
+
+async def test_reconfigure_and_options_keep_the_pairing(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_habitron_client: MagicMock,
+    mock_coordinator_setup: None,
+    mock_ws_provider: MagicMock,
+    mock_coordinator_refresh: AsyncMock,
+) -> None:
+    """Both flows probe with the stored secret and keep it."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MOCK_UID,
+        data={**MOCK_CONFIG_DATA, KEY_PAIRING: SECRET},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    validate = AsyncMock(return_value={"title": "t", "mac": None})
+    new_input = {CONF_HOST: MOCK_HOST, KEY_TOKEN: "x"}
+    with (
+        patch("custom_components.habitron.config_flow.validate_input", new=validate),
+        patch.object(hass.config_entries, "async_reload", return_value=True),
+    ):
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], user_input=new_input
+        )
+        await hass.async_block_till_done()
+        assert entry.data[KEY_PAIRING] == SECRET
+        result = await entry.start_reconfigure_flow(hass)
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input=new_input
+        )
+        await hass.async_block_till_done()
+    assert entry.data[KEY_PAIRING] == SECRET
+    assert [c.args[2] for c in validate.await_args_list] == [bytes(range(32))] * 2
