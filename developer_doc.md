@@ -4,6 +4,30 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## Unreleased
+
+### Pairing with the Smart Hub app
+Counterpart of stage 2 in SmartHub's `SICHERHEITSKONZEPT_7777.md`. The hub app
+posts `{"smarthub": {key_id, secret, mac, serial}}` by Supervisor discovery;
+`async_step_hassio` now branches on the key (`sea` as before) to
+`_async_hub_pairing`: MAC and a 32-byte hex secret checked (`pairing.clean_mac`,
+`valid_secret`, else abort `invalid_discovery`), the entry with that unique id
+gets `pairing_secret` (`KEY_PAIRING`) and is reloaded; an older entry keyed by
+serial or host is found as the single `local` hub entry (one hub app per HA)
+and gets the MAC as unique id too. Without an entry, `hub_pairing_confirm` reads
+the hub info with the secret and creates a `local` entry titled with the hub's
+host name. No host in the discovery: the hub stays bound to its LAN address and
+is reached as `local` as before. The coordinator passes `entry_secret(entry)` to
+`HabitronClient(secret=...)` (habitron_client 2.6.0). `HabitronAuthError` maps to
+`UpdateFailed`/`ConfigEntryNotReady` with key `pairing_refused` and a repair
+issue `pairing_refused_<entry>` (raised and cleared on a change only, cleared by
+the next good update or setup); the remedy is "Kopplung zurücksetzen" in the hub
+app, whose new discovery updates and reloads the entry. The hub reports
+`software: pairing: true` in its info (`HbtnCoordinator.hub_pairs`); an app hub
+without it and an entry without secret raises `hub_update_for_pairing_<entry>`
+(warning) instead of a version compare, which beta versions would break. Tests
+in `tests/components/habitron/test_pairing.py`.
+
 ## v3.4.8
 
 Stable for 3.4.8b10, unchanged.

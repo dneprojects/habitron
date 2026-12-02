@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## Unreleased
+- New: the integration pairs itself with the Smart Hub app on the same machine and signs every command; a repair notice appears when the hub refuses the commands or is too old to pair. Needs habitron_client 2.6.0.
+
 ## v3.4.8
 - New: the Smart Energy Agent add-on connects itself via discovery and appears as its own device SEA, with sensors for tariff, cheap windows, electricity traffic light, next PV window and one per strategy.
 - New: switches for the eight SEA strategies and a select for the SEA control level.

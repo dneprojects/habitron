@@ -5,7 +5,7 @@ import logging
 import re
 from typing import Any, Final, cast
 
-from habitron_client import HabitronError, HabitronTimeoutError
+from habitron_client import HabitronAuthError, HabitronError, HabitronTimeoutError
 
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
@@ -16,6 +16,7 @@ from homeassistant.helpers.device_registry import DeviceEntry
 from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA, SEA_ID
 from .coordinator import HabitronConfigEntry, HbtnCoordinator, hub_entries
 from .health import async_setup_module_health_issues
+from .pairing import async_clear_refused, async_report_refused
 from .sea import SeaConfigEntry, async_setup_sea_entry, async_unload_sea_entry
 from .services import async_remove_services, async_setup_services
 from .system_health import system_health_info  # noqa: F401
@@ -124,6 +125,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
             translation_domain=DOMAIN,
             translation_key="connect_refused",
         ) from ex
+    except HabitronAuthError as ex:
+        # Retried: a new secret by discovery reloads the entry anyway.
+        async_report_refused(hass, entry)
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="pairing_refused",
+        ) from ex
     except (OSError, ConnectionError, HabitronError) as ex:
         # Any transient HbtnCoordinator problem at setup — a dropped connection or
         # incomplete data while the hub is (re)booting (HabitronConnectionError
@@ -137,6 +145,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
             translation_key="connect_error",
         ) from ex
     else:
+        async_clear_refused(hass, entry)
         return True
     finally:
         # Unload never runs for a failed setup. A provider left behind would

@@ -5,7 +5,8 @@
       "no_host_in_ssdp": "The discovered device did not report a host address.",
       "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
       "unknown": "[%key:common::config_flow::error::unknown%]",
-      "sea_not_supported": "The Smart Energy Agent is set up by its add-on."
+      "sea_not_supported": "The Smart Energy Agent is set up by its add-on.",
+      "invalid_discovery": "The SmartHub app sent incomplete pairing data."
     },
     "error": {
       "cannot_connect": "Cannot connect to SmartHub",
@@ -38,6 +39,10 @@
       "hassio_confirm": {
         "title": "Smart Energy Agent",
         "description": "Connect the Smart Energy Agent add-on to Home Assistant?"
+      },
+      "hub_pairing_confirm": {
+        "title": "SmartHub",
+        "description": "Add the SmartHub app on this machine?"
       }
     }
   },
@@ -652,6 +657,9 @@
     },
     "sea_command_refused": {
       "message": "Smart Energy Agent refused the command."
+    },
+    "pairing_refused": {
+      "message": "The SmartHub refuses the commands: pairing missing or outdated."
     }
   },
   "system_health": {
@@ -698,6 +706,14 @@
           "ignored": "Notification ignored. You can re-enable it from the repairs list."
         }
       }
+    },
+    "pairing_refused": {
+      "title": "SmartHub {name} refuses commands",
+      "description": "The SmartHub does not accept the pairing of this integration. In the SmartHub app open Settings and press \"Kopplung mit Home Assistant: Zurücksetzen\"; Home Assistant then receives the new pairing on its own."
+    },
+    "hub_update_for_pairing": {
+      "title": "Update SmartHub {name}",
+      "description": "SmartHub {version} cannot pair with the integration yet. Update the SmartHub app."
     }
   },
   "device_automation": {

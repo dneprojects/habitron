@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from habitron_client import (
     Diagnostic,
+    HabitronAuthError,
     HabitronClient,
     HabitronError,
     HabitronTimeoutError,
@@ -47,6 +48,12 @@ from .const import (
     ENTRY_TYPE_SEA,
     KEY_TOKEN,
     SCAN_INTERVAL,
+)
+from .pairing import (
+    async_check_hub_pairing,
+    async_clear_refused,
+    async_report_refused,
+    entry_secret,
 )
 
 if TYPE_CHECKING:
@@ -182,6 +189,10 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         self.reported_ip: str = ""
         self._mac: str = ""
         self.is_addon: bool = True  # settled by the hub's own info
+        # The hub refused the commands: wrong or missing pairing secret.
+        self.auth_refused: bool = False
+        # The hub signs in with a pairing secret (from its info).
+        self.hub_pairs: bool = False
 
         self.online: bool = True
         self.base_url: str = ""
@@ -354,7 +365,9 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             self.hass, target_ip=self._host
         )
         _LOGGER.info("Resolved network ip: %s", self._network_ip)
-        self._client = HabitronClient(self._host, _BUS_PORT)
+        self._client = HabitronClient(
+            self._host, _BUS_PORT, secret=entry_secret(self.entry)
+        )
         await self._client.connect()
 
     async def async_setup(self) -> None:
@@ -364,6 +377,9 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         await self._async_read_hub_info()
         self.hub = await async_build_hub(self.client)
         self._resolve_uid()
+        async_check_hub_pairing(
+            self.hass, self.entry, self.is_addon, self.hub_pairs, self.smhub_version
+        )
 
         if self.is_addon:
             # The app panel also works when the add-on is not in the sidebar.
@@ -548,6 +564,16 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         """Reboot hub."""
         await self.client.hub_reboot()
 
+    def async_set_auth_refused(self, refused: bool) -> None:
+        """Raise or clear the repair issue on a change only."""
+        if refused == self.auth_refused:
+            return
+        self.auth_refused = refused
+        if refused:
+            async_report_refused(self.hass, self.entry)
+        else:
+            async_clear_refused(self.hass, self.entry)
+
     async def _async_setup(self) -> None:
         """Run a first fetch during ``async_config_entry_first_refresh``."""
         await self._async_update_data()
@@ -570,11 +596,18 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
                 translation_domain=DOMAIN,
                 translation_key="update_timeout",
             ) from err
+        except HabitronAuthError as err:
+            self.async_set_auth_refused(True)
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="pairing_refused",
+            ) from err
         except (OSError, ConnectionError, HabitronError) as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_network_error",
             ) from err
+        self.async_set_auth_refused(False)
         # Outside the try: the host readings swallow their own errors, so a
         # hub-diag hiccup must not mark every entity unavailable.
         await self.update()
@@ -601,6 +634,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             # to an HA OS instance was taken for an add-on. The token was then
             # sent unscrambled while the hub descrambled it, which destroyed it.
             self.is_addon = "App" in str(software.get("type", ""))
+            self.hub_pairs = software.get("pairing") is True
         except HabitronTimeoutError as exc:
             _LOGGER.error("Timeout connecting to SmartHub at %s", self._host)
             raise HabitronTimeoutError(f"Hub at {self._host} not responding") from exc

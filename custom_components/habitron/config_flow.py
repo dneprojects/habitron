@@ -30,10 +30,12 @@ from .const import (
     CONF_ENTRY_TYPE,
     DOMAIN,
     ENTRY_TYPE_SEA,
+    KEY_PAIRING,
     KEY_TOKEN,
     SEA_ID,
 )
 from .coordinator import HabitronConfigEntry
+from .pairing import clean_mac, valid_secret
 from .sea import SEA_NAME
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,6 +58,20 @@ async def _own_ips(hass: HomeAssistant) -> set[str]:
     return {str(ip) for ip in await network.async_get_enabled_source_ips(hass)}
 
 
+async def _async_hub_info(host: str, secret: bytes | None = None) -> dict[str, Any]:
+    """Return what the hub reports about itself; raises on failure."""
+    async with HabitronClient(host, secret=secret) as client:
+        return cast("dict[str, Any]", await client.get_smhub_info())
+
+
+def _hub_name(info: dict[str, Any]) -> str:
+    """Host name the hub reports, empty if missing."""
+    try:
+        return str(info["hardware"]["network"]["host"])
+    except KeyError, TypeError:
+        return ""
+
+
 async def _async_hub_mac(host: str) -> str | None:
     """Return the HbtnCoordinator's colon-stripped MAC — its stable identity.
 
@@ -65,8 +81,7 @@ async def _async_hub_mac(host: str) -> str | None:
     which case the caller falls back to a serial/host-based id.
     """
     try:
-        async with HabitronClient(host) as client:
-            info = cast("dict[str, Any]", await client.get_smhub_info())
+        info = await _async_hub_info(host)
         mac = str(info["hardware"]["network"]["lan mac"])
     except (HabitronError, OSError, KeyError, TypeError) as err:
         _LOGGER.debug("could not read MAC from hub at %s: %s", host, err)
@@ -178,6 +193,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Initialize the config flow."""
         self._discovered_device: dict[str, Any] = {}
         self._sea: dict[str, Any] = {}
+        self._hub_pairing: dict[str, Any] = {}
 
     @staticmethod
     @callback
@@ -198,7 +214,9 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_hassio(
         self, discovery_info: HassioServiceInfo
     ) -> config_entries.ConfigFlowResult:
-        """Handle the discovery of the Smart Energy Agent add-on."""
+        """Handle the discovery of the Smart Energy Agent or SmartHub app."""
+        if "smarthub" in discovery_info.config:
+            return await self._async_hub_pairing(discovery_info.config["smarthub"])
         config = discovery_info.config.get("sea", discovery_info.config)
         self._sea = {
             CONF_ENTRY_TYPE: ENTRY_TYPE_SEA,
@@ -209,6 +227,63 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(SEA_ID)
         self._abort_if_unique_id_configured(updates=self._sea)
         return await self.async_step_hassio_confirm()
+
+    async def _async_hub_pairing(
+        self, config: dict[str, Any]
+    ) -> config_entries.ConfigFlowResult:
+        """Take the pairing secret of the SmartHub app on this machine.
+
+        A known hub just gets the secret and reloads, without any question;
+        the app's hub is reached as before (``local``), discovery carries no
+        address.
+        """
+        mac = clean_mac(str(config.get("mac", "")))
+        secret = config.get("secret")
+        if not mac or not valid_secret(secret):
+            return self.async_abort(reason="invalid_discovery")
+        update = {KEY_PAIRING: secret}
+        await self.async_set_unique_id(mac)
+        self._abort_if_unique_id_configured(updates=update)
+        # An older entry may carry another unique id (serial, host). There is
+        # one hub app per Home Assistant, so the local entry is this hub.
+        local = [
+            entry
+            for entry in self._async_current_entries(include_ignore=False)
+            if entry.data.get(CONF_ENTRY_TYPE) != ENTRY_TYPE_SEA
+            and entry.data.get(CONF_HOST) == CONF_DEFAULT_HOST
+        ]
+        if len(local) == 1:
+            return self.async_update_reload_and_abort(
+                local[0],
+                unique_id=mac,
+                data_updates=update,
+                reason="already_configured",
+            )
+        self._hub_pairing = {
+            CONF_HOST: CONF_DEFAULT_HOST,
+            KEY_TOKEN: "",
+            KEY_PAIRING: secret,
+        }
+        return await self.async_step_hub_pairing_confirm()
+
+    async def async_step_hub_pairing_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Confirm adding the SmartHub app found on this machine."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                info = await _async_hub_info(
+                    await network.async_get_source_ip(self.hass),
+                    bytes.fromhex(self._hub_pairing[KEY_PAIRING]),
+                )
+            except HabitronError, OSError:
+                errors["base"] = "cannot_connect"
+            else:
+                return self.async_create_entry(
+                    title=_hub_name(info) or "SmartHub", data=self._hub_pairing
+                )
+        return self.async_show_form(step_id="hub_pairing_confirm", errors=errors)
 
     async def async_step_hassio_confirm(
         self, user_input: dict[str, Any] | None = None

@@ -24,6 +24,9 @@ SERVICE_CLEAR_SENT_MESSAGE: Final = (
 # Long-lived access token the hub uses for its Home Assistant websocket
 # connection (SmartController Touch and Assist).
 KEY_TOKEN: Final = "websock_token"
+# Hex secret the SmartHub app hands over by Supervisor discovery; every
+# command is signed with it.
+KEY_PAIRING: Final = "pairing_secret"
 
 # Heartbeat interval used by the coordinator. Not user-configurable per
 # Home Assistant integration guidelines — the bus protocol itself is

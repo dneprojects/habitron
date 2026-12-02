@@ -5,7 +5,8 @@
       "no_host_in_ssdp": "Das erkannte Gerät hat keine Host-Adresse gemeldet.",
       "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
       "unknown": "[%key:common::config_flow::error::unknown%]",
-      "sea_not_supported": "Der Smart Energy Agent wird von seinem Add-on eingerichtet."
+      "sea_not_supported": "Der Smart Energy Agent wird von seinem Add-on eingerichtet.",
+      "invalid_discovery": "Die SmartHub-App hat unvollständige Kopplungsdaten gesendet."
     },
     "error": {
       "cannot_connect": "Keine Verbindung zum SmartHub",
@@ -38,6 +39,10 @@
       "hassio_confirm": {
         "title": "Smart Energy Agent",
         "description": "Das Add-on Smart Energy Agent mit Home Assistant verbinden?"
+      },
+      "hub_pairing_confirm": {
+        "title": "SmartHub",
+        "description": "Die SmartHub-App auf diesem Rechner hinzufügen?"
       }
     }
   },
@@ -652,6 +657,9 @@
     },
     "sea_command_refused": {
       "message": "Der Smart Energy Agent hat den Befehl abgelehnt."
+    },
+    "pairing_refused": {
+      "message": "Der SmartHub weist die Befehle ab: Kopplung fehlt oder ist veraltet."
     }
   },
   "system_health": {
@@ -698,6 +706,14 @@
           "ignored": "Meldung ignoriert. Du kannst sie in der Reparaturliste wieder einblenden."
         }
       }
+    },
+    "pairing_refused": {
+      "title": "SmartHub {name} weist Befehle ab",
+      "description": "Der SmartHub nimmt die Kopplung dieser Integration nicht an. In der SmartHub-App unter Einstellungen „Kopplung mit Home Assistant: Zurücksetzen“ wählen; Home Assistant erhält die neue Kopplung dann selbst."
+    },
+    "hub_update_for_pairing": {
+      "title": "SmartHub {name} aktualisieren",
+      "description": "SmartHub {version} kann sich noch nicht mit der Integration koppeln. Die SmartHub-App aktualisieren."
     }
   },
   "device_automation": {
