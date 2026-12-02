@@ -33,6 +33,16 @@ input into the entry data instead of replacing it, which dropped the secret. A
 hub without LAN port reports no MAC: its local entry is paired all the same, a
 new entry needs the MAC. Tests in `tests/components/habitron/test_pairing.py`.
 
+Review fixes: `pairing_secret` is in the diagnostics' `REDACT_KEYS`. The SSDP
+step probes the hub on one of HA's own addresses with the local entry's secret
+(`_async_local_secret`), an unsigned probe was refused and made the hub ask for
+an integration update. A pairing discovery sets its unique id without
+`raise_on_progress` and aborts the other flows of that MAC, so the newest secret
+wins over a confirm form left open before a reset. The MAC-less local entry is
+reloaded only for a changed secret (`reload_even_if_entry_is_unchanged=False`),
+discovery repeats on every start. `async_remove_entry` drops both pairing issues
+(`pairing.async_remove_issues`).
+
 ## v3.4.8
 
 Stable for 3.4.8b10, unchanged.

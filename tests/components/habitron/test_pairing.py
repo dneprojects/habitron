@@ -21,12 +21,13 @@ from custom_components.habitron.const import (
     KEY_TOKEN,
 )
 from custom_components.habitron.coordinator import HbtnCoordinator
-from homeassistant.config_entries import SOURCE_HASSIO, ConfigEntryState
+from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_SSDP, ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
+from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import MOCK_CONFIG_DATA, MOCK_HOST, MOCK_MAC, MOCK_SMHUB_INFO, MOCK_UID
@@ -311,6 +312,63 @@ async def test_discovery_without_mac_pairs_the_local_entry(
     assert result["reason"] == "already_configured"
     assert local.data[KEY_PAIRING] == SECRET
     assert local.unique_id == "HBT-1"
+    # Discovery repeats on every start: the same secret reloads nothing.
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        result = await _discover(hass, _discovery(mac=""))
+    assert result["reason"] == "already_configured"
+    reload.assert_not_called()
+
+
+@pytest.mark.usefixtures("setup_homeassistant", "mock_coordinator_setup")
+async def test_newest_pairing_discovery_wins(hass: HomeAssistant) -> None:
+    """A confirm form with an older secret gives way to the new one."""
+    first = await _discover(hass, _discovery())
+    assert first["step_id"] == "hub_pairing_confirm"
+    second = await _discover(hass, _discovery(secret=NEW_SECRET))
+    assert second["step_id"] == "hub_pairing_confirm"
+    flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert [flow["flow_id"] for flow in flows] == [second["flow_id"]]
+
+
+@pytest.mark.usefixtures("setup_homeassistant", "mock_habitron_client")
+@pytest.mark.parametrize(
+    ("host", "signed"), [("192.168.1.10", True), (MOCK_HOST, False)]
+)
+async def test_ssdp_probe_of_the_local_hub_is_signed(
+    hass: HomeAssistant, host: str, signed: bool
+) -> None:
+    """A paired hub refuses unsigned probes and asks for an update."""
+    local = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MOCK_UID,
+        data={CONF_HOST: CONF_DEFAULT_HOST, KEY_TOKEN: "", KEY_PAIRING: SECRET},
+    )
+    local.add_to_hass(hass)
+    hub_mac = AsyncMock(return_value=None)
+    with patch("custom_components.habitron.config_flow._async_hub_mac", new=hub_mac):
+        await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": SOURCE_SSDP},
+            data=SsdpServiceInfo(
+                ssdp_usn="uuid:1::urn:habitron-com:device:SmartHub:1",
+                ssdp_st="urn:habitron-com:device:SmartHub:1",
+                ssdp_location=f"http://{host}:80/desc.xml",
+                upnp={},
+            ),
+        )
+    assert hub_mac.await_args.args == (host, bytes(range(32)) if signed else None)
+
+
+async def test_removed_entry_drops_its_issues(hass: HomeAssistant) -> None:
+    """No pairing issue outlives its entry."""
+    entry = MockConfigEntry(domain=DOMAIN, title="Hub", data=MOCK_CONFIG_DATA)
+    entry.add_to_hass(hass)
+    pairing.async_report_refused(hass, entry)
+    pairing.async_check_hub_pairing(hass, entry, True, False, "3.6.7")
+    issues = ir.async_get(hass)
+    assert len(issues.issues) == 2
+    await hass.config_entries.async_remove(entry.entry_id)
+    assert not issues.issues
 
 
 @pytest.mark.parametrize(

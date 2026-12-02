@@ -72,16 +72,17 @@ def _hub_name(info: dict[str, Any]) -> str:
         return ""
 
 
-async def _async_hub_mac(host: str) -> str | None:
+async def _async_hub_mac(host: str, secret: bytes | None = None) -> str | None:
     """Return the HbtnCoordinator's colon-stripped MAC — its stable identity.
 
     The MAC identifies the hub independently of the address it is reached at, so
     the same hub seen at a local IP and at a VPN-routed address cannot be added
     twice. Returns ``None`` if the hub can't be reached or reports no MAC, in
-    which case the caller falls back to a serial/host-based id.
+    which case the caller falls back to a serial/host-based id. A paired hub
+    needs the ``secret``: it refuses and reports unsigned commands.
     """
     try:
-        info = await _async_hub_info(host)
+        info = await _async_hub_info(host, secret)
         mac = str(info["hardware"]["network"]["lan mac"])
     except (HabitronError, OSError, KeyError, TypeError) as err:
         _LOGGER.debug("could not read MAC from hub at %s: %s", host, err)
@@ -268,7 +269,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="invalid_discovery")
         update = {KEY_PAIRING: secret}
         if mac:  # a hub without LAN port reports none
-            await self.async_set_unique_id(mac)
+            # The newest secret wins: a flow still waiting with an older one
+            # (confirm form, reset meanwhile) is dropped, not this one.
+            await self.async_set_unique_id(mac, raise_on_progress=False)
+            self._async_abort_older_flows(mac)
             self._abort_if_unique_id_configured(updates=update)
         # An older entry may carry another unique id (serial, host). There is
         # one hub app per Home Assistant, so the local entry is this hub.
@@ -281,8 +285,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if len(local) == 1:
             if mac:
                 self.hass.config_entries.async_update_entry(local[0], unique_id=mac)
+            # Discovery repeats on every start: reload only for a new secret.
             return self.async_update_reload_and_abort(
-                local[0], data_updates=update, reason="already_configured"
+                local[0],
+                data_updates=update,
+                reason="already_configured",
+                reload_even_if_entry_is_unchanged=False,
             )
         if not mac:
             return self.async_abort(reason="invalid_discovery")
@@ -292,6 +300,16 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             KEY_PAIRING: secret,
         }
         return await self.async_step_hub_pairing_confirm()
+
+    @callback
+    def _async_abort_older_flows(self, unique_id: str) -> None:
+        """Abort the other flows of the same hub."""
+        for flow in self._async_in_progress(include_uninitialized=True):
+            if (
+                flow["flow_id"] != self.flow_id
+                and flow["context"].get("unique_id") == unique_id
+            ):
+                self.hass.config_entries.flow.async_abort(flow["flow_id"])
 
     async def async_step_hub_pairing_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -402,6 +420,22 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # factory, so ``protocol`` is a UDPDiscoveryProtocol here.
         return protocol.found_devices
 
+    async def _async_local_secret(self, host: str) -> bytes | None:
+        """Pairing secret for a probe of the hub app on this machine.
+
+        An unsigned probe of a paired hub is refused and makes the hub ask
+        for an integration update.
+        """
+        if host not in await _own_ips(self.hass):
+            return None
+        for entry in self._async_current_entries(include_ignore=False):
+            if (
+                entry.data.get(CONF_ENTRY_TYPE) != ENTRY_TYPE_SEA
+                and entry.data.get(CONF_HOST) == CONF_DEFAULT_HOST
+            ):
+                return entry_secret(entry)
+        return None
+
     async def async_step_ssdp(
         self, discovery_info: SsdpServiceInfo
     ) -> config_entries.ConfigFlowResult:
@@ -423,7 +457,9 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # it is reachable at (a local IP, a VPN-routed one, ...), so prefer it
         # to avoid adding the same hub twice. Fall back to the UPnP UDN/serial,
         # a UDP-probe serial, and finally the host.
-        unique_id: str | None = await _async_hub_mac(host_str)
+        unique_id: str | None = await _async_hub_mac(
+            host_str, await self._async_local_secret(host_str)
+        )
         upnp = discovery_info.upnp or {}
         if unique_id is None:
             unique_id = upnp.get(ATTR_UPNP_UDN) or upnp.get(ATTR_UPNP_SERIAL)

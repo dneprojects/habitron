@@ -16,7 +16,7 @@ from homeassistant.helpers.device_registry import DeviceEntry
 from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA, SEA_ID
 from .coordinator import HabitronConfigEntry, HbtnCoordinator, hub_entries
 from .health import async_setup_module_health_issues
-from .pairing import async_clear_refused, async_report_refused
+from .pairing import async_clear_refused, async_remove_issues, async_report_refused
 from .sea import SeaConfigEntry, async_setup_sea_entry, async_unload_sea_entry
 from .services import async_remove_services, async_setup_services
 from .system_health import system_health_info  # noqa: F401
@@ -191,6 +191,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: HabitronConfigEntry) ->
         async_remove_services(hass)
 
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
+    """Clean up after a deleted entry."""
+    async_remove_issues(hass, entry)
 
 
 async def update_listener(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:

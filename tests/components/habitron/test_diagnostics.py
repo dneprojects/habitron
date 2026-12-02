@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 from habitron_client import Module, Router
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.habitron.const import DOMAIN
+from custom_components.habitron.const import DOMAIN, KEY_PAIRING
 from custom_components.habitron.diagnostics import (
     async_get_config_entry_diagnostics,
     async_get_device_diagnostics,
@@ -62,7 +62,7 @@ def _entry(hass: HomeAssistant, router: Router) -> MockConfigEntry:
         domain=DOMAIN,
         title=MOCK_NAME,
         unique_id=MOCK_UID,
-        data=MOCK_CONFIG_DATA,
+        data={**MOCK_CONFIG_DATA, KEY_PAIRING: "ab" * 32},
         options=MOCK_CONFIG_OPTIONS,
     )
     entry.add_to_hass(hass)
@@ -80,6 +80,7 @@ async def test_config_entry_diagnostics(hass: HomeAssistant) -> None:
 
     assert info["config_entry"]["unique_id"] == MOCK_UID
     assert info["config_entry"]["data"]["websock_token"] == "**REDACTED**"
+    assert info["config_entry"]["data"][KEY_PAIRING] == "**REDACTED**"
     assert info["hub"]["uid"] == MOCK_UID
     assert info["hub"]["version"] == MOCK_VERSION
     assert info["hub"]["type"] == MOCK_HWTYPE

@@ -67,6 +67,13 @@ def async_clear_refused(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 @callback
+def async_remove_issues(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Drop the pairing issues of a deleted entry."""
+    for issue in (ISSUE_REFUSED, ISSUE_HUB_UPDATE):
+        ir.async_delete_issue(hass, DOMAIN, f"{issue}_{entry.entry_id}")
+
+
+@callback
 def async_check_hub_pairing(
     hass: HomeAssistant,
     entry: ConfigEntry,

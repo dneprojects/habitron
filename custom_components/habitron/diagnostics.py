@@ -7,13 +7,14 @@ from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntry
 
-from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, KEY_TOKEN
+from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, KEY_PAIRING, KEY_TOKEN
 from .coordinator import HabitronConfigEntry
 from .sea import SeaCoordinator
 
 REDACT_KEYS = {
     CONF_TOKEN,
     KEY_TOKEN,
+    KEY_PAIRING,
     "mac",
     "lan mac",
     "serial",
