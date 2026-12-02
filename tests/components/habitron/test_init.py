@@ -195,6 +195,10 @@ async def test_setup_entry_connection_refused_marks_retry(
         assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    # The message shows the cause: the translations expect it.
+    assert mock_config_entry.error_reason_translation_placeholders == {
+        "error": "hub refused"
+    }
 
 
 async def test_setup_entry_oserror_marks_retry(
@@ -213,6 +217,10 @@ async def test_setup_entry_oserror_marks_retry(
         assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    # The message shows the cause: the translations expect it.
+    assert mock_config_entry.error_reason_translation_placeholders == {
+        "error": "network down"
+    }
 
 
 async def test_setup_entry_failure_closes_the_provider(

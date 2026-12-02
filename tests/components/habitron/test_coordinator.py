@@ -111,6 +111,7 @@ async def test_coordinator_network_error_raises_update_failed(
     with pytest.raises(UpdateFailed) as exc_info:
         await coord._async_update_data()
     assert exc_info.value.translation_key == "update_network_error"
+    assert exc_info.value.translation_placeholders == {"error": "dns down"}
 
 
 async def test_coordinator_library_timeout_raises_update_failed(

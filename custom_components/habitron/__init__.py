@@ -124,6 +124,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="connect_refused",
+            translation_placeholders={"error": str(ex)},
         ) from ex
     except HabitronAuthError as ex:
         # Retried: a new secret by discovery reloads the entry anyway.
@@ -143,6 +144,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
             translation_key="connect_error",
+            translation_placeholders={"error": str(ex)},
         ) from ex
     else:
         async_clear_refused(hass, entry)

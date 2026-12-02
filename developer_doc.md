@@ -4,6 +4,16 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## Unreleased
+
+### Error messages with their cause
+`connect_error`, `connect_refused`, `update_network_error` and
+`webrtc_negotiation_failed` pass `translation_placeholders={"error": str(err)}`:
+en.json and de.json expected `{error}`, strings.json did not, and the frontend
+logged a formatjs `MISSING_VALUE` each time it rendered a retrying entry.
+strings.json carries the placeholder now; `test_translations.py` compares the
+placeholders of strings.json with en and de.
+
 ## v3.4.9b1
 
 ### Pairing with the Smart Hub app

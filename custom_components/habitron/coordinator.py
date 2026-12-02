@@ -606,6 +606,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_network_error",
+                translation_placeholders={"error": str(err)},
             ) from err
         self.async_set_auth_refused(False)
         # Outside the try: the host readings swallow their own errors, so a

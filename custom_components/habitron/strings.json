@@ -590,10 +590,10 @@
   },
   "exceptions": {
     "connect_error": {
-      "message": "Error connecting to SmartHub."
+      "message": "Error connecting to SmartHub: {error}"
     },
     "connect_refused": {
-      "message": "Connection refused to SmartHub."
+      "message": "Connection refused to SmartHub: {error}"
     },
     "connect_timeout": {
       "message": "Timeout while connecting to SmartHub."
@@ -623,7 +623,7 @@
       "message": "Client {module_name} is not connected."
     },
     "update_network_error": {
-      "message": "Network error fetching status from SmartHub."
+      "message": "Network error fetching status from SmartHub: {error}"
     },
     "update_no_apk_filename": {
       "message": "No APK filename available for the Smart Touch app update."
@@ -638,7 +638,7 @@
       "message": "Timeout fetching system status from SmartHub."
     },
     "webrtc_negotiation_failed": {
-      "message": "WebRTC negotiation failed."
+      "message": "WebRTC negotiation failed: {error}"
     },
     "webrtc_no_active_client": {
       "message": "No active client for stream {stream_name}."
