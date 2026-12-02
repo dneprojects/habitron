@@ -4,7 +4,7 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
-## Unreleased
+## v3.4.9b1
 
 ### Pairing with the Smart Hub app
 Counterpart of stage 2 in SmartHub's `SICHERHEITSKONZEPT_7777.md`. The hub app
