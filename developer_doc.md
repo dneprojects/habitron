@@ -4,7 +4,7 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
-## Unreleased
+## v3.4.9b2
 
 ### Error messages with their cause
 `connect_error`, `connect_refused`, `update_network_error` and

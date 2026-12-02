@@ -3,8 +3,8 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
-## Unreleased
-- Fixed: the connection error of a hub showed no cause and filled the log with translation errors.
+## v3.4.9b2
+- Beta. Fixed: the connection error of a hub showed no cause and filled the log with translation errors.
 
 ## v3.4.9b1
 - Beta. New: the integration pairs itself with the Smart Hub app on the same machine and signs every command; a repair notice appears when the hub refuses the commands or is too old to pair. Needs habitron_client 2.6.0.
