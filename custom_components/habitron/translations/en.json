@@ -173,6 +173,9 @@
       "wind": {
         "name": "Wind"
       },
+      "wind_peak": {
+        "name": "Wind peak"
+      },
       "logic_state": {
         "name": "Counter"
       },

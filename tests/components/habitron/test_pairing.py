@@ -1,6 +1,5 @@
 """Tests for the pairing with the SmartHub app (discovery, secret, issues)."""
 
-import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from habitron_client import HabitronAuthError, HabitronConnectionError
@@ -10,7 +9,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.habitron import pairing
 from custom_components.habitron.config_flow import (
     CannotConnect,
-    HostNotFound,
     _async_validate_paired,
     validate_input,
 )
@@ -51,11 +49,6 @@ async def _discover(hass: HomeAssistant, info: HassioServiceInfo) -> dict:
 
 
 # ---------- helpers ----------
-
-
-def test_clean_mac() -> None:
-    """Separators go, letters are lower case, as in the unique id."""
-    assert pairing.clean_mac("AA:BB-cc:DD:EE:FF") == "aabbccddeeff"
 
 
 @pytest.mark.parametrize(
@@ -158,7 +151,14 @@ async def test_discovery_pairs_the_local_entry_with_an_older_id(
 
 @pytest.mark.usefixtures("setup_homeassistant")
 @pytest.mark.parametrize(
-    "override", [{"mac": ""}, {"secret": "short"}, {"secret": "zz" * 32}]
+    "override",
+    [
+        pytest.param({"mac": ""}, id="no-mac"),
+        pytest.param({"mac": "00:00:00:00:00:00"}, id="zero-mac"),
+        pytest.param({"mac": "FF:FF:FF:FF:FF:FF"}, id="broadcast-mac"),
+        pytest.param({"secret": "short"}, id="short-secret"),
+        pytest.param({"secret": "zz" * 32}, id="non-hex-secret"),
+    ],
 )
 async def test_discovery_with_bad_data_aborts(
     hass: HomeAssistant, override: dict[str, str]
@@ -207,9 +207,6 @@ async def test_client_signs_with_the_entry_secret(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(
         domain=DOMAIN, data={**MOCK_CONFIG_DATA, KEY_PAIRING: SECRET}
     )
-    hass.data.setdefault("integrations", {})["habitron"] = MagicMock(
-        manifest={"version": "3.4.3"}
-    )
     coord = HbtnCoordinator(hass, entry)
     with (
         patch("custom_components.habitron.coordinator.HabitronClient") as client_cls,
@@ -233,9 +230,6 @@ async def test_refused_update_raises_and_clears_the_issue(
     """A refusal raises the issue, the next good update clears it."""
     entry = MockConfigEntry(domain=DOMAIN, title="Hub", data=MOCK_CONFIG_DATA)
     entry.add_to_hass(hass)
-    hass.data.setdefault("integrations", {})["habitron"] = MagicMock(
-        manifest={"version": "3.4.3"}
-    )
     coord = HbtnCoordinator(hass, entry)
     coord._client = AsyncMock()
     coord.update = AsyncMock()  # type: ignore[method-assign]
@@ -283,9 +277,6 @@ async def test_hub_info_tells_whether_it_pairs(
     hass: HomeAssistant, flag: bool | None, pairs: bool
 ) -> None:
     """The hub says in its info that it pairs."""
-    hass.data.setdefault("integrations", {})["habitron"] = MagicMock(
-        manifest={"version": "3.4.3"}
-    )
     coord = HbtnCoordinator(hass, MockConfigEntry(domain=DOMAIN, data=MOCK_CONFIG_DATA))
     info = {**MOCK_SMHUB_INFO, "software": {**MOCK_SMHUB_INFO["software"]}}
     if flag is not None:
@@ -376,7 +367,6 @@ async def test_removed_entry_drops_its_issues(hass: HomeAssistant) -> None:
     [
         (OSError("down"), CannotConnect),
         (HabitronAuthError("refused"), CannotConnect),
-        (socket.gaierror("dns"), HostNotFound),
     ],
 )
 async def test_validate_paired_errors(raised: Exception, error: type) -> None:
@@ -423,6 +413,8 @@ async def test_validate_input_signs_for_a_paired_entry(hass: HomeAssistant) -> N
         data = {CONF_HOST: "192.168.1.10"}
         assert await validate_input(hass, data, bytes(range(32))) == probe.return_value
     assert data[CONF_HOST] == CONF_DEFAULT_HOST
+    # The own address entered is probed, not HA's primary one.
+    probe.assert_awaited_once_with("192.168.1.10", bytes(range(32)))
     unsigned.assert_not_awaited()
 
 

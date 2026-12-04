@@ -20,11 +20,6 @@ ISSUE_REFUSED = "pairing_refused"
 ISSUE_HUB_UPDATE = "hub_update_for_pairing"
 
 
-def clean_mac(mac: str) -> str:
-    """MAC in the spelling of the entry's unique id."""
-    return mac.replace(":", "").replace("-", "").lower()
-
-
 def valid_secret(secret: object) -> bool:
     """Whether a discovered secret is usable."""
     if not isinstance(secret, str):

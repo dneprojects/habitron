@@ -49,7 +49,7 @@ async def test_input_pressed_listener_lifecycle() -> None:
     ):
         await entity.async_added_to_hass()
     assert len(inp._listeners) == 1
-    await entity.async_will_remove_from_hass()
+    entity._call_on_remove_callbacks()
     assert len(inp._listeners) == 0
 
 

@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import hbtn_device_info
+from ._helpers import async_subscribe_member, hbtn_device_info
 from .const import (
     ATTR_MESSAGE_ID,
     CONF_ENTRY_TYPE,
@@ -299,20 +299,10 @@ class HbtnSelectDaytimeModePush(HbtnSelectDaytimeMode):
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
         await super().async_added_to_hass()
-        # Importantly for a push integration, the module that will be getting updates
-        # needs to notify HA of changes. The dummy device has a registercallback
-        # method, so to this we add the 'self.async_write_ha_state' method, to be
-        # called where ever there are changes.
-        # The call back registration is done once this entity is registered with HA
-        # (rather than in the __init__)
         if isinstance(self._module, Module):
-            self._module.mode.add_listener(self._handle_coordinator_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Entity being removed from hass."""
-        # The opposite of async_added_to_hass. Remove any registered call backs here.
-        if isinstance(self._module, Module):
-            self._module.mode.remove_listener(self._handle_coordinator_update)
+            async_subscribe_member(
+                self, self._module.mode, self._handle_coordinator_update
+            )
 
 
 class HbtnSelectAlarmModePush(HbtnSelectAlarmMode):
@@ -321,20 +311,10 @@ class HbtnSelectAlarmModePush(HbtnSelectAlarmMode):
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
         await super().async_added_to_hass()
-        # Importantly for a push integration, the module that will be getting updates
-        # needs to notify HA of changes. The dummy device has a registercallback
-        # method, so to this we add the 'self.async_write_ha_state' method, to be
-        # called where ever there are changes.
-        # The call back registration is done once this entity is registered with HA
-        # (rather than in the __init__)
         if isinstance(self._module, Module):
-            self._module.mode.add_listener(self._handle_coordinator_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Entity being removed from hass."""
-        # The opposite of async_added_to_hass. Remove any registered call backs here.
-        if isinstance(self._module, Module):
-            self._module.mode.remove_listener(self._handle_coordinator_update)
+            async_subscribe_member(
+                self, self._module.mode, self._handle_coordinator_update
+            )
 
 
 class HbtnSelectGroupModePush(HbtnSelectGroupMode):
@@ -343,20 +323,10 @@ class HbtnSelectGroupModePush(HbtnSelectGroupMode):
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
         await super().async_added_to_hass()
-        # Importantly for a push integration, the module that will be getting updates
-        # needs to notify HA of changes. The dummy device has a registercallback
-        # method, so to this we add the 'self.async_write_ha_state' method, to be
-        # called where ever there are changes.
-        # The call back registration is done once this entity is registered with HA
-        # (rather than in the __init__)
         if isinstance(self._module, Module):
-            self._module.mode.add_listener(self._handle_coordinator_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Entity being removed from hass."""
-        # The opposite of async_added_to_hass. Remove any registered call backs here.
-        if isinstance(self._module, Module):
-            self._module.mode.remove_listener(self._handle_coordinator_update)
+            async_subscribe_member(
+                self, self._module.mode, self._handle_coordinator_update
+            )
 
 
 class HbtnSelectLoggingLevel(CoordinatorEntity[HbtnCoordinator], SelectEntity):

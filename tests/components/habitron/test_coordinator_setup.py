@@ -38,13 +38,11 @@ def coordinator_stub() -> HbtnCoordinator:
     """Build a HbtnCoordinator with its client stubbed out.
 
     The coordinator owns the connection now, so the stub goes in after
-    construction. ``hass.data`` carries the manifest the constructor reads for
-    the version it reports to the hub.
+    construction.
     """
     hass = MagicMock()
     hass.async_add_executor_job = AsyncMock()
     hass.http.async_register_static_paths = AsyncMock()
-    hass.data = {"integrations": {"habitron": MagicMock(manifest={"version": "3.4.3"})}}
     config = MagicMock()
     config.title = "Habitron"
     config.entry_id = "entry-id"
@@ -197,10 +195,6 @@ async def test_event_server_is_restored_when_setup_fails(
             raise stop_error
 
     client.reinit_hub = AsyncMock(side_effect=_reinit)
-
-    hass.data.setdefault("integrations", {})["habitron"] = MagicMock(
-        manifest={"version": "3.4.3"}
-    )
 
     build = AsyncMock(return_value=Router(uid="rt_1"))
     if build_error is not None:
@@ -426,6 +420,76 @@ async def test_setup_links_modules_via_router_to_hub(
     assert hub is not None and rt is not None and mod is not None
     assert rt.via_device_id == hub.id
     assert mod.via_device_id == rt.id
+
+
+async def test_setup_registers_router_serial_and_hub_platform(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """The router serial is a serial number; the hub platform is its model."""
+    entry, _client = await real_setup(Router(uid="rt_1", serial="HBT-1"))
+
+    dev_reg = dr.async_get(hass)
+    hub = dev_reg.async_get_device_by_identifier((DOMAIN, MOCK_UID), entry.entry_id)
+    rt = dev_reg.async_get_device_by_identifier((DOMAIN, "rt_1"), entry.entry_id)
+    assert hub is not None and rt is not None
+    assert (rt.serial_number, rt.hw_version) == ("HBT-1", None)
+    assert (hub.model, hub.hw_version) == (entry.runtime_data.hub.platform, None)
+
+
+async def test_integration_version_is_reported_to_the_hub(
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """The hub is told which integration version is talking to it."""
+    with patch(
+        "custom_components.habitron.coordinator.async_get_integration",
+        new=AsyncMock(return_value=MagicMock(version="3.2.5")),
+    ):
+        _entry, client = await real_setup(Router(uid="rt_1"))
+
+    assert client.send_network_info.await_args.kwargs["version"] == "3.2.5"
+
+
+async def test_setup_polls_the_bus_and_the_host_once(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_config_entry: MockConfigEntry,
+    mock_ws_provider: MagicMock,
+) -> None:
+    """Setup builds the model and then polls once, in the first refresh."""
+    mock_config_entry.add_to_hass(hass)
+    client = AsyncMock(spec=HabitronClient)
+    client.get_smhub_info = AsyncMock(return_value=MOCK_SMHUB_INFO)
+    refresh_system = AsyncMock(return_value=4711)
+    refresh_hub = AsyncMock()
+    with (
+        patch(
+            "custom_components.habitron.coordinator.HabitronClient",
+            return_value=client,
+        ),
+        patch(
+            "custom_components.habitron.coordinator.network.async_get_source_ip",
+            new=AsyncMock(return_value="192.168.1.10"),
+        ),
+        patch(
+            "custom_components.habitron.coordinator.async_build_system",
+            new=AsyncMock(return_value=Router(uid="rt_1")),
+        ),
+        patch(
+            "custom_components.habitron.coordinator.async_refresh_system",
+            new=refresh_system,
+        ),
+        patch(
+            "custom_components.habitron.coordinator.async_refresh_hub",
+            new=refresh_hub,
+        ),
+        patch("custom_components.habitron.coordinator.add_extra_js_url"),
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    refresh_system.assert_awaited_once()
+    refresh_hub.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

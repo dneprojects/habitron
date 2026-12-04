@@ -18,9 +18,7 @@ CONF_DEFAULT_HOST = "local"
 ATTR_MESSAGE_ID: Final = "message_id"
 
 SERVICE_SEND_SELECTED_MESSAGE: Final = "send_selected_message"
-SERVICE_CLEAR_SENT_MESSAGE: Final = (
-    "clear_sent_message"  # default host string of SmartCenter, uses own ip
-)
+SERVICE_CLEAR_SENT_MESSAGE: Final = "clear_sent_message"
 # Long-lived access token the hub uses for its Home Assistant websocket
 # connection (SmartController Touch and Assist).
 KEY_TOKEN: Final = "websock_token"

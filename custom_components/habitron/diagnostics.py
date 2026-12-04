@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.const import CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceEntry
@@ -74,11 +74,12 @@ async def async_get_config_entry_diagnostics(
         "config_entry": {
             "data": async_redact_data(dict(entry.data), REDACT_KEYS),
             "options": async_redact_data(dict(entry.options), REDACT_KEYS),
-            "unique_id": entry.unique_id,
+            # The unique id and the hub uid are the hub's LAN MAC.
+            "unique_id": REDACTED,
             "title": entry.title,
         },
         "hub": {
-            "uid": coordinator.uid,
+            "uid": REDACTED,
             "version": coordinator.smhub_version,
             "type": coordinator.smhub_type,
             "host": coordinator.host,
@@ -130,9 +131,10 @@ async def async_get_device_diagnostics(
 
     target: dict[str, Any] | None = None
     if target_uid == coordinator.uid:
+        target_uid = REDACTED
         target = {
             "kind": "hub",
-            "summary": {"uid": coordinator.uid, "name": coordinator.smhub_name},
+            "summary": {"uid": REDACTED, "name": coordinator.smhub_name},
         }
     elif target_uid == router.uid:
         target = {"kind": "router", "summary": {"uid": router.uid, "name": router.name}}

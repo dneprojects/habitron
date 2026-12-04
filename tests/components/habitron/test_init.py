@@ -4,12 +4,13 @@ from collections.abc import Awaitable, Callable
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from habitron_client import Router, SmartController
+from habitron_client import HabitronError, Router, SmartController
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.habitron import (
     _async_cleanup_group0_mode_entities,
+    _async_cleanup_stale_devices,
     _async_migrate_unique_ids,
     _legacy_suffixed_sensor_uid,
     _uid_scheme_rule,
@@ -24,7 +25,7 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import MOCK_HOST
+from .const import MOCK_HOST, MOCK_UID
 
 
 async def test_setup_entry(
@@ -152,31 +153,73 @@ async def test_setup_entry_timeout_marks_retry(
     assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+@pytest.mark.parametrize(
+    ("uid", "removable"),
+    [
+        pytest.param(MOCK_UID, False, id="hub"),
+        pytest.param("router-uid", False, id="router"),
+        pytest.param("module-uid", False, id="module"),
+        pytest.param("gone-uid", True, id="gone-module"),
+    ],
+)
 async def test_async_remove_config_entry_device(
     hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
     setup_integration: MockConfigEntry,
+    uid: str,
+    removable: bool,
 ) -> None:
-    """A device matching the hub UID cannot be removed standalone."""
-
+    """Only devices whose Habitron member is gone from the bus may be removed."""
     entry = setup_integration
     coordinator = entry.runtime_data
-    dev_reg = dr.async_get(hass)
-    hub_device = dev_reg.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, coordinator.uid)},
-        name="Hub",
-    )
-    # Hub device identifies the coordinator itself → must NOT be removable.
-    assert await async_remove_config_entry_device(hass, entry, hub_device) is False, (
-        f"Expected False; coordinator.uid={coordinator.uid!r}, identifiers={hub_device.identifiers!r}"
+    coordinator.router.uid = "router-uid"
+    coordinator.router.modules = [MagicMock(uid="module-uid")]
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, uid)}
     )
 
-    other_device = dev_reg.async_get_or_create(
-        config_entry_id=entry.entry_id,
-        identifiers={(DOMAIN, "some-other-uid")},
-        name="Sub module",
+    assert await async_remove_config_entry_device(hass, entry, device) is removable
+
+
+async def test_remove_device_is_refused_while_the_entry_is_not_loaded(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    setup_integration: MockConfigEntry,
+) -> None:
+    """Without a loaded entry there is no bus model to check the device against."""
+    entry = setup_integration
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "gone-uid")}
     )
-    assert await async_remove_config_entry_device(hass, entry, other_device) is True
+
+    assert await async_remove_config_entry_device(hass, entry, device) is False
+
+
+async def test_failed_setup_still_releases_the_client(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_config_entry: MockConfigEntry,
+    mock_habitron_client: MagicMock,
+    mock_ws_provider: MagicMock,
+) -> None:
+    """A failed setup runs the on-unload callbacks, never ``async_unload_entry``."""
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.habitron.coordinator.HbtnCoordinator.async_setup",
+            side_effect=HabitronError("protocol glitch"),
+        ),
+        patch(
+            "custom_components.habitron.coordinator.HbtnCoordinator.async_close"
+        ) as mock_close,
+    ):
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    mock_close.assert_called_once()
 
 
 async def test_setup_entry_connection_refused_marks_retry(
@@ -287,6 +330,32 @@ async def test_setup_entry_removes_stale_device(
     await hass.async_block_till_done()
 
     assert dev_reg.async_get(stale.id) is None
+
+
+async def test_cleanup_keeps_a_device_with_one_live_identifier(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    """A device is stale only when none of its Habitron uids is on the bus."""
+    mock_config_entry.add_to_hass(hass)
+    survivor = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "gone-uid"), (DOMAIN, "module-uid")},
+    )
+    stale = device_registry.async_get_or_create(
+        config_entry_id=mock_config_entry.entry_id,
+        identifiers={(DOMAIN, "gone-uid-2")},
+    )
+    coordinator = MagicMock()
+    coordinator.uid = MOCK_UID
+    coordinator.router.uid = "router-uid"
+    coordinator.router.modules = [MagicMock(uid="module-uid")]
+
+    _async_cleanup_stale_devices(hass, mock_config_entry, coordinator)
+
+    assert device_registry.async_get(survivor.id) is not None
+    assert device_registry.async_get(stale.id) is None
 
 
 async def test_touch_module_creates_webrtc_platform_entities(

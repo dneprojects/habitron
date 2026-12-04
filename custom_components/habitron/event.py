@@ -8,7 +8,12 @@ from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from ._helpers import HbtnAreaMixin, deviating_area_id, hbtn_device_info
+from ._helpers import (
+    HbtnAreaMixin,
+    async_subscribe_member,
+    deviating_area_id,
+    hbtn_device_info,
+)
 from .coordinator import HabitronConfigEntry
 
 PARALLEL_UPDATES = 1
@@ -97,11 +102,7 @@ class HbtnEvent(HbtnAreaMixin, EventEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to the member's change notifications."""
         await super().async_added_to_hass()
-        self._if.add_listener(self._handle_member_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Unsubscribe the member listener."""
-        self._if.remove_listener(self._handle_member_update)
+        async_subscribe_member(self, self._if, self._handle_member_update)
 
 
 class InputPressed(HbtnEvent):

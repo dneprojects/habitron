@@ -11,11 +11,13 @@
   module device.
 """
 
+from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING
 
 from habitron_client import BusMember, HabitronClient, HbtnCommand, Module
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -23,6 +25,15 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import ATTR_MESSAGE_ID, DOMAIN
+
+
+@callback
+def async_subscribe_member(
+    entity: Entity, member: BusMember, listener: Callable[[], None]
+) -> None:
+    """Listen to ``member`` until ``entity`` is removed."""
+    member.add_listener(listener)
+    entity.async_on_remove(partial(member.remove_listener, listener))
 
 
 def deviating_area_id(

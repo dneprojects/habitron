@@ -28,7 +28,6 @@ from habitron_client import (
     async_refresh_hub,
     async_refresh_system,
     get_host_ip,
-    get_own_ip,
 )
 
 from homeassistant.components import network
@@ -39,6 +38,7 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.loader import async_get_integration
 from homeassistant.util import slugify
 
 from .const import (
@@ -212,11 +212,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         self.host_readings_ok: bool = True
         self._stream_crc: dict[str, int] = {}
 
-        # ``version`` is a HACS-only manifest field; core strips it, so fall
-        # back to a sentinel to keep entry setup working in both layouts.
-        self._hbtn_version: str = hass.data["integrations"]["habitron"].manifest.get(
-            "version", "0.0.0"
-        )
+        self._hbtn_version = "0.0.0"
 
         self.rtr_id = 1
         self.previous_devices: set[str] = set()
@@ -353,14 +349,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         connection is kept open afterwards.
         """
         if not self._host:
-            if self._host_conf == CONF_DEFAULT_HOST:
-                # get_own_ip is a plain blocking socket call, so it runs in the
-                # executor. get_host_ip resolves the name itself with async DNS
-                # and must be awaited directly -- handing it to the executor
-                # would only build the coroutine and assign that, unrun.
-                self._host = await self.hass.async_add_executor_job(get_own_ip)
-            else:
-                self._host = await get_host_ip(self._host_conf)
+            self._host = self.host = await self._async_resolve_host()
         self._network_ip = await network.async_get_source_ip(
             self.hass, target_ip=self._host
         )
@@ -370,8 +359,19 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         )
         await self._client.connect()
 
+    async def _async_resolve_host(self) -> str:
+        """Return the IP address to reach the hub at."""
+        if _is_ipv4(self._host_conf):
+            return self._host_conf
+        if self._host_conf == CONF_DEFAULT_HOST:
+            return await network.async_get_source_ip(self.hass)
+        return await get_host_ip(self._host_conf)
+
     async def async_setup(self) -> None:
         """Connect, register the hub device and build the bus model."""
+        integration = await async_get_integration(self.hass, DOMAIN)
+        if integration.version is not None:
+            self._hbtn_version = str(integration.version)
         # 1. Open the client connection and fetch hub info (mac/version/host).
         await self._async_connect()
         await self._async_read_hub_info()
@@ -396,9 +396,9 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             manufacturer=MANUFACTURER,
             suggested_area="House",
             name=self.smhub_name,
-            model=self.smhub_name,
+            model=self.smhub_type,
             sw_version=self.smhub_version,
-            hw_version=self.smhub_type,
+            hw_version=None,
         )
         await self._register_iconset()
 
@@ -426,9 +426,6 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             await self._register_bus_devices()
         finally:
             await self.reinit_hub(1)
-
-        # 4. First hub host-readings update.
-        await self.update()
 
     def _resolve_uid(self) -> None:
         """Settle the identity every device and entity of this entry is keyed by.
@@ -482,7 +479,8 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             name=router.name,
             model="Smart Router",
             sw_version=router.version,
-            hw_version=router.serial,
+            serial_number=router.serial,
+            hw_version=None,
             via_device_id=hub_dev.id if hub_dev else None,
         )
         await self.client.send_devregid(0, rt_dev.id)
@@ -573,10 +571,6 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             async_report_refused(self.hass, self.entry)
         else:
             async_clear_refused(self.hass, self.entry)
-
-    async def _async_setup(self) -> None:
-        """Run a first fetch during ``async_config_entry_first_refresh``."""
-        await self._async_update_data()
 
     async def _async_update_data(self) -> HbtnData:
         """Fetch the current Habitron status.

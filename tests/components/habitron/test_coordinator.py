@@ -3,11 +3,13 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from habitron_client import (
+    Diagnostic,
     HabitronConnectionError,
     HabitronError,
     HabitronTimeoutError,
     Module,
     Router,
+    SmartHub,
 )
 import pytest
 
@@ -20,19 +22,17 @@ from custom_components.habitron.coordinator import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from .const import MOCK_HOST
+
 
 def _make_coord(hass: HomeAssistant) -> HbtnCoordinator:
     """Build a coordinator with the bus refresh and host readings stubbed.
 
     The coordinator owns the connection now, so there is no transport to swap;
-    only the two calls a tick makes are replaced. ``hass.data`` carries the
-    manifest the constructor reads for the version it reports to the hub.
+    only the two calls a tick makes are replaced.
     """
     entry = MagicMock()
     entry.data = {"host": "192.168.1.50"}
-    hass.data.setdefault("integrations", {})["habitron"] = MagicMock(
-        manifest={"version": "3.4.3"}
-    )
     coord = HbtnCoordinator(hass, entry)
     coord._client = AsyncMock()
     coord.async_system_update = AsyncMock(return_value=4711)  # type: ignore[method-assign]
@@ -95,11 +95,54 @@ async def test_coordinator_uses_fixed_scan_interval(hass: HomeAssistant) -> None
     assert coord.update_interval == SCAN_INTERVAL
 
 
-async def test_async_setup_runs_first_refresh(hass: HomeAssistant) -> None:
-    """``_async_setup`` delegates to ``_async_update_data``."""
-    coord = _make_coord(hass)
-    await coord._async_setup()
-    coord.async_system_update.assert_awaited()
+@pytest.mark.parametrize(
+    ("configured", "source_ip_calls", "dns_calls"),
+    [
+        pytest.param(MOCK_HOST, 0, 0, id="literal-ip"),
+        pytest.param("local", 1, 0, id="local-sentinel"),
+        pytest.param("smarthub.local", 0, 1, id="hostname"),
+    ],
+)
+async def test_host_resolution(
+    hass: HomeAssistant, configured: str, source_ip_calls: int, dns_calls: int
+) -> None:
+    """A literal address is used as-is; the sentinel and a name are resolved."""
+    entry = MagicMock()
+    entry.data = {"host": configured}
+    coord = HbtnCoordinator(hass, entry)
+    with (
+        patch(
+            "custom_components.habitron.coordinator.network.async_get_source_ip",
+            new=AsyncMock(return_value=MOCK_HOST),
+        ) as source_ip,
+        patch(
+            "custom_components.habitron.coordinator.get_host_ip",
+            new=AsyncMock(return_value=MOCK_HOST),
+        ) as host_ip,
+    ):
+        assert await coord._async_resolve_host() == MOCK_HOST
+
+    assert source_ip.await_count == source_ip_calls
+    assert host_ip.await_count == dns_calls
+
+
+async def test_host_readings_reach_the_hub_members(hass: HomeAssistant) -> None:
+    """The library writes the readings; the coordinator only drives the poll."""
+    entry = MagicMock()
+    entry.data = {"host": MOCK_HOST}
+    coord = HbtnCoordinator(hass, entry)
+    coord._client = AsyncMock()
+    coord.hub.diags = [Diagnostic(name="CPU load", nmbr=0, type=10)]
+
+    async def _apply(client: object, hub: SmartHub, *, hbtn_version: str) -> None:
+        hub.diags[0].value = 12.0
+        hub.host_valid = True
+
+    with patch("custom_components.habitron.coordinator.async_refresh_hub", new=_apply):
+        await coord.update()
+
+    assert coord.hub.diags[0].value == 12.0
+    assert coord.host_readings_ok is True
 
 
 async def test_coordinator_network_error_raises_update_failed(

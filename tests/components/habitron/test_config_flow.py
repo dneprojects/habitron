@@ -2,16 +2,16 @@
 
 import asyncio
 import json
-import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from habitron_client import HabitronTimeoutError
+from habitron_client import HabitronConnectionError, HabitronError, HabitronTimeoutError
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.habitron.config_flow import (
     DISCOVERY_MESSAGE,
     DISCOVERY_PORT,
+    CannotConnect,
     ConfigFlow,
     HostNotFound,
     UDPDiscoveryProtocol,
@@ -39,6 +39,13 @@ from .const import (
     MOCK_SERIAL,
     MOCK_UDN,
     MOCK_UID,
+)
+
+_SSDP = SsdpServiceInfo(
+    ssdp_usn=f"{MOCK_UDN}::urn:habitron-com:device:SmartHub:1",
+    ssdp_st="urn:habitron-com:device:SmartHub:1",
+    ssdp_location=f"http://{MOCK_HOST}:80/desc.xml",
+    upnp={ATTR_UPNP_UDN: MOCK_UDN},
 )
 
 
@@ -213,6 +220,114 @@ async def test_ssdp_legacy_unique_id_migrated(
     assert legacy_entry.unique_id == MOCK_UDN
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+async def test_ssdp_update_keeps_the_local_sentinel(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_habitron_client: MagicMock,
+) -> None:
+    """A hub stored as ``local`` is not rewritten to the discovered own IP."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=MOCK_NAME,
+        unique_id=MOCK_UID,
+        data={CONF_HOST: CONF_DEFAULT_HOST, "websock_token": ""},
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.habitron.config_flow._async_hub_mac",
+            new=AsyncMock(return_value=MOCK_UID),
+        ),
+        patch(
+            "custom_components.habitron.config_flow.network."
+            "async_get_enabled_source_ips",
+            new=AsyncMock(return_value=[MOCK_HOST]),
+        ),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_SSDP}, data=_SSDP
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == CONF_DEFAULT_HOST
+
+
+@pytest.mark.parametrize(
+    ("state", "reloads"),
+    [
+        pytest.param(config_entries.ConfigEntryState.LOADED, 0, id="loaded"),
+        pytest.param(config_entries.ConfigEntryState.SETUP_RETRY, 1, id="retry"),
+    ],
+)
+async def test_ssdp_host_update_leaves_the_reload_to_the_listener(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_habitron_client: MagicMock,
+    state: config_entries.ConfigEntryState,
+    reloads: int,
+) -> None:
+    """A loaded entry reloads by its update listener; one in retry has none yet."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=MOCK_NAME,
+        unique_id=MOCK_UID,
+        data={CONF_HOST: "192.168.1.99", "websock_token": ""},
+        state=state,
+    )
+    entry.add_to_hass(hass)
+
+    with (
+        patch(
+            "custom_components.habitron.config_flow._async_hub_mac",
+            new=AsyncMock(return_value=MOCK_UID),
+        ),
+        patch.object(hass.config_entries, "async_schedule_reload") as reload,
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_SSDP}, data=_SSDP
+        )
+
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == MOCK_HOST
+    assert reload.call_count == reloads
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        pytest.param(config_entries.SOURCE_IGNORE, "udp-host", id="ignored"),
+        pytest.param(config_entries.SOURCE_USER, CONF_DEFAULT_HOST, id="configured"),
+    ],
+)
+async def test_user_step_offers_an_ignored_hub_again(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_habitron_client: MagicMock,
+    source: str,
+    expected: str,
+) -> None:
+    """Only a live entry hides a discovered hub from the prefill."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=MOCK_UID,
+        source=source,
+        data={CONF_HOST: "10.0.0.99", "websock_token": ""},
+    ).add_to_hass(hass)
+
+    with patch(
+        "custom_components.habitron.config_flow.ConfigFlow._discover_habitron",
+        return_value=[{"host": "udp-host", "ip": "10.0.0.99"}],
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+
+    assert result["data_schema"]({})[CONF_HOST] == expected
 
 
 async def test_ssdp_matches_entry_stored_under_host_name(
@@ -406,26 +521,53 @@ async def test_validate_input_accepts_short_hostname(
     assert info["title"] == MOCK_NAME
 
 
+@pytest.mark.parametrize(
+    "secret",
+    [pytest.param(None, id="unpaired"), pytest.param(bytes(range(32)), id="paired")],
+)
 async def test_validate_input_host_not_found_for_dns_failure(
     hass: HomeAssistant,
+    mock_habitron_client: MagicMock,
+    secret: bytes | None,
 ) -> None:
-    """A socket.gaierror surfaces as ``HostNotFound``."""
-
+    """An unresolvable host is ``HostNotFound``; the probes wrap DNS errors."""
+    hub_info = AsyncMock()
     with (
         patch(
-            "custom_components.habitron.config_flow._own_ips",
-            return_value={"10.0.0.5"},
+            "custom_components.habitron.config_flow.get_host_ip",
+            new=AsyncMock(side_effect=HabitronConnectionError("cannot resolve")),
         ),
-        patch(
-            "custom_components.habitron.config_flow.test_connection",
-            side_effect=socket.gaierror("dns fail"),
-        ),
+        patch("custom_components.habitron.config_flow._async_hub_info", new=hub_info),
         pytest.raises(HostNotFound),
     ):
-        await validate_input(
-            hass,
-            {CONF_HOST: MOCK_HOST, "websock_token": ""},
-        )
+        await validate_input(hass, {CONF_HOST: "nohub.lan"}, secret)
+
+    mock_habitron_client.assert_not_awaited()
+    hub_info.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("secret", "probe"),
+    [
+        pytest.param(None, "test_connection", id="unpaired"),
+        pytest.param(bytes(range(32)), "_async_hub_info", id="paired"),
+    ],
+)
+async def test_validate_input_connection_failure_is_cannot_connect(
+    hass: HomeAssistant,
+    mock_habitron_client: MagicMock,
+    secret: bytes | None,
+    probe: str,
+) -> None:
+    """A resolvable host that fails the probe is ``CannotConnect``."""
+    with (
+        patch(
+            f"custom_components.habitron.config_flow.{probe}",
+            new=AsyncMock(side_effect=HabitronError("hub unreachable")),
+        ),
+        pytest.raises(CannotConnect),
+    ):
+        await validate_input(hass, {CONF_HOST: MOCK_HOST}, secret)
 
 
 # ---------- UDPDiscoveryProtocol unit tests ----------
@@ -1034,15 +1176,25 @@ async def test_user_flow_picks_up_serial_from_udp_probe(
     assert result["result"].unique_id == "SERIAL-X"
 
 
-async def test_async_hub_mac_returns_cleaned_mac() -> None:
-    """_async_hub_mac returns the MAC without separators, in lower case.
-
-    The same spelling ``HbtnCoordinator.uid`` uses, so the entry id and the device
-    identifiers cannot drift apart.
-    """
+@pytest.mark.parametrize(
+    ("reported", "expected"),
+    [
+        pytest.param("AA:BB:CC:DD:EE:FF", "aabbccddeeff", id="colons"),
+        pytest.param("aa-bb-cc-dd-ee-ff", "aabbccddeeff", id="dashes"),
+        pytest.param("", None, id="empty"),
+        pytest.param(None, None, id="null"),
+        pytest.param("00:00:00:00:00:00", None, id="zero-placeholder"),
+        pytest.param("FF:FF:FF:FF:FF:FF", None, id="broadcast-placeholder"),
+        pytest.param("192.168.1.50", None, id="an-ip"),
+    ],
+)
+async def test_hub_mac_is_normalised(
+    reported: str | None, expected: str | None
+) -> None:
+    """Only a real address becomes the identity, in the unique id's spelling."""
     client = AsyncMock()
     client.get_smhub_info = AsyncMock(
-        return_value={"hardware": {"network": {"lan mac": "AA:BB:CC:DD:EE:FF"}}}
+        return_value={"hardware": {"network": {"lan mac": reported}}}
     )
     ctx = MagicMock()
     ctx.__aenter__ = AsyncMock(return_value=client)
@@ -1050,7 +1202,7 @@ async def test_async_hub_mac_returns_cleaned_mac() -> None:
     with patch(
         "custom_components.habitron.config_flow.HabitronClient", return_value=ctx
     ):
-        assert await _async_hub_mac("1.2.3.4") == "aabbccddeeff"
+        assert await _async_hub_mac("1.2.3.4") == expected
 
 
 async def test_async_hub_mac_returns_none_on_error() -> None:
@@ -1111,6 +1263,8 @@ async def test_validate_input_accepts_a_second_local_address(
         await validate_input(hass, data)
 
     assert data[CONF_HOST] == CONF_DEFAULT_HOST
+    # The address entered is probed, not HA's primary one.
+    mock_habitron_client.assert_awaited_once_with("10.0.0.5")
 
 
 async def test_canonical_host_collapses_local_addresses(

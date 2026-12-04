@@ -18,7 +18,12 @@ from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import HbtnAreaMixin, deviating_area_id, hbtn_device_info
+from ._helpers import (
+    HbtnAreaMixin,
+    async_subscribe_member,
+    deviating_area_id,
+    hbtn_device_info,
+)
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
@@ -127,21 +132,14 @@ class HbtnShutter(HbtnAreaMixin, CoordinatorEntity[HbtnCoordinator], CoverEntity
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
-        # Importantly for a push integration, the module that will be getting updates
-        # needs to notify HA of changes. The dummy device has a registercallback
-        # method, so to this we add the 'self.async_write_ha_state' method, to be
-        # called where ever there are changes.
-        # The call back registration is done once this entity is registered with HA
-        # (rather than in the __init__)
         await super().async_added_to_hass()
-        self._cover.add_listener(self._handle_coordinator_update)
+        async_subscribe_member(self, self._cover, self._handle_coordinator_update)
 
     async def async_will_remove_from_hass(self) -> None:
         """Entity being removed from hass."""
-        # The opposite of async_added_to_hass. Remove any registered call backs here.
-        self._cover.remove_listener(self._handle_coordinator_update)
         if self._stop_task is not None and not self._stop_task.done():
             self._stop_task.cancel()
+        await super().async_will_remove_from_hass()
 
     @callback
     def _schedule_stop(self, delay: int) -> None:

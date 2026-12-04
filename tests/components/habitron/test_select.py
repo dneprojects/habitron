@@ -112,15 +112,10 @@ async def test_daytime_push_listener_lifecycle() -> None:
             "CoordinatorEntity.async_added_to_hass",
             new=AsyncMock(),
         ),
-        patch(
-            "homeassistant.helpers.update_coordinator."
-            "CoordinatorEntity.async_will_remove_from_hass",
-            new=AsyncMock(),
-        ),
     ):
         await entity.async_added_to_hass()
         assert len(module.mode._listeners) == 1
-        await entity.async_will_remove_from_hass()
+        entity._call_on_remove_callbacks()
         assert len(module.mode._listeners) == 0
 
 

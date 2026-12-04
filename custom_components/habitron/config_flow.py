@@ -9,7 +9,14 @@ from typing import Any, cast
 from urllib.parse import urlparse
 
 # pylint:disable=unused-import
-from habitron_client import HabitronClient, HabitronError, test_connection
+from habitron_client import (
+    HabitronClient,
+    HabitronConnectionError,
+    HabitronError,
+    get_host_ip,
+    normalise_mac,
+    test_connection,
+)
 from habitron_client.sea import SeaClient, SeaError
 import voluptuous as vol
 
@@ -35,7 +42,7 @@ from .const import (
     SEA_ID,
 )
 from .coordinator import HabitronConfigEntry
-from .pairing import clean_mac, entry_secret, valid_secret
+from .pairing import entry_secret, valid_secret
 from .sea import SEA_NAME
 
 _LOGGER = logging.getLogger(__name__)
@@ -73,25 +80,22 @@ def _hub_name(info: dict[str, Any]) -> str:
 
 
 async def _async_hub_mac(host: str, secret: bytes | None = None) -> str | None:
-    """Return the HbtnCoordinator's colon-stripped MAC — its stable identity.
+    """Return the hub's normalised LAN MAC — its stable identity.
 
     The MAC identifies the hub independently of the address it is reached at, so
     the same hub seen at a local IP and at a VPN-routed address cannot be added
-    twice. Returns ``None`` if the hub can't be reached or reports no MAC, in
-    which case the caller falls back to a serial/host-based id. A paired hub
-    needs the ``secret``: it refuses and reports unsigned commands.
+    twice. Returns ``None`` if the hub can't be reached or reports no usable
+    MAC, in which case the caller falls back to a serial/host-based id. A
+    paired hub needs the ``secret``: it refuses and reports unsigned commands.
     """
     try:
         info = await _async_hub_info(host, secret)
-        mac = str(info["hardware"]["network"]["lan mac"])
+        mac = normalise_mac(str(info["hardware"]["network"]["lan mac"]))
     except (HabitronError, OSError, KeyError, TypeError) as err:
         _LOGGER.debug("could not read MAC from hub at %s: %s", host, err)
         return None
-    # Same spelling as ``HbtnCoordinator.uid`` and the core integration, so the
-    # entry id and the device identifiers cannot drift apart.
-    cleaned = mac.replace(":", "").replace("-", "").lower()
-    _LOGGER.debug("hub at %s reports MAC %s", host, cleaned)
-    return cleaned or None
+    _LOGGER.debug("hub at %s reports MAC %s", host, mac)
+    return mac
 
 
 async def validate_input(
@@ -103,40 +107,28 @@ async def validate_input(
     paired hub refuses unsigned ones.
     """
 
-    # 1. Local IP Check
-    own_ips = await _own_ips(hass)
-    _LOGGER.debug("Smart Center own IPs: %s", own_ips)
-
     host_input = data[CONF_HOST]
 
-    # Any of our own addresses means the hub runs on this machine: store the
-    # sentinel rather than the address, which may change.
-    if host_input in own_ips:
-        host_input = CONF_DEFAULT_HOST
-        data[CONF_HOST] = CONF_DEFAULT_HOST
-
     host_to_test = host_input
-    if host_to_test == CONF_DEFAULT_HOST:
-        # Resolve the sentinel to a concrete address for the probe.
+    # Any of our own addresses means a hub on this machine; probe the one entered.
+    if host_input in await _own_ips(hass):
+        data[CONF_HOST] = CONF_DEFAULT_HOST
+    elif host_input == CONF_DEFAULT_HOST:
         host_to_test = await network.async_get_source_ip(hass)
+
+    # Resolve first: the probes report a DNS failure like any other error.
+    try:
+        await get_host_ip(host_to_test)
+    except HabitronConnectionError as exc:
+        raise HostNotFound from exc
 
     if secret is not None:
         return await _async_validate_paired(host_to_test, secret)
 
-    # 2. Connection Test
     try:
-        # test_connection has been async since habitron_client 1.0.0.
         result, host_name = await test_connection(host_to_test)
-    except socket.gaierror as exc:
-        raise HostNotFound from exc
-    except ConnectionRefusedError as exc:
-        raise CannotConnect from exc
     except (OSError, TimeoutError, HabitronError) as exc:
-        # Genuinely-expected connection failures. ``test_connection`` wraps DNS
-        # and socket problems into ``HabitronError``; anything else (e.g. a
-        # response-processing bug) propagates so the caller's ``unknown`` path
-        # surfaces the real fault instead of hiding it as a network error.
-        _LOGGER.error("Connection error: %s", exc)
+        # Anything else is a bug and surfaces through the caller's ``unknown``.
         raise CannotConnect from exc
 
     if not result:
@@ -156,16 +148,13 @@ async def _async_validate_paired(host: str, secret: bytes) -> dict[str, Any]:
     """Connection test of a paired entry: read the hub info signed."""
     try:
         info = await _async_hub_info(host, secret)
-    except socket.gaierror as exc:
-        raise HostNotFound from exc
     except (OSError, TimeoutError, HabitronError) as exc:
-        _LOGGER.error("Connection error: %s", exc)
         raise CannotConnect from exc
     try:
-        mac: str | None = clean_mac(str(info["hardware"]["network"]["lan mac"]))
+        mac = normalise_mac(str(info["hardware"]["network"]["lan mac"]))
     except KeyError, TypeError:
         mac = None
-    return {"title": _hub_name(info) or host, "mac": mac or None}
+    return {"title": _hub_name(info) or host, "mac": mac}
 
 
 class UDPDiscoveryProtocol(asyncio.DatagramProtocol):
@@ -263,7 +252,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         the app's hub is reached as before (``local``), discovery carries no
         address.
         """
-        mac = clean_mac(str(config.get("mac", "")))
+        mac = normalise_mac(str(config.get("mac", "")))
         secret = config.get("secret")
         if not valid_secret(secret):
             return self.async_abort(reason="invalid_discovery")
@@ -273,7 +262,8 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             # (confirm form, reset meanwhile) is dropped, not this one.
             await self.async_set_unique_id(mac, raise_on_progress=False)
             self._async_abort_older_flows(mac)
-            self._abort_if_unique_id_configured(updates=update)
+            # The update listener reloads; a discovery reloads an entry in retry.
+            self._abort_if_unique_id_configured(updates=update, reload_on_update=False)
         # An older entry may carry another unique id (serial, host). There is
         # one hub app per Home Assistant, so the local entry is this hub.
         local = [
@@ -377,11 +367,15 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return resolved
         return host.casefold()
 
+    async def _async_stored_host(self, host: str) -> str:
+        """Return ``host`` in the form an entry stores it."""
+        return CONF_DEFAULT_HOST if host in await _own_ips(self.hass) else host
+
     async def _is_device_already_configured(
         self, host: str, ip: str | None = None
     ) -> bool:
         """Check if a device with this host or IP is already configured."""
-        entries = self.hass.config_entries.async_entries(DOMAIN)
+        entries = self._async_current_entries()
         # Nothing configured yet: skip the canonicalisation (and its name
         # lookups) entirely, there is nothing this could collide with.
         if not entries:
@@ -482,7 +476,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         _LOGGER.debug("SSDP discovery at %s -> unique_id %s", host_str, unique_id)
         await self.async_set_unique_id(unique_id)
-        self._abort_if_unique_id_configured(updates={CONF_HOST: host_str})
+        # The update listener reloads; a discovery reloads an entry in retry.
+        self._abort_if_unique_id_configured(
+            updates={CONF_HOST: await self._async_stored_host(host_str)},
+            reload_on_update=False,
+        )
 
         # The unique_id did not match an existing entry. The same HbtnCoordinator
         # may already be configured under a host-based fallback id — the
@@ -762,7 +760,3 @@ class CannotConnect(exceptions.HomeAssistantError):
 
 class HostNotFound(exceptions.HomeAssistantError):
     """Error to indicate DNS name is not found."""
-
-
-class AlreadyConfigured(exceptions.HomeAssistantError):
-    """Error to indicate device is already configured."""

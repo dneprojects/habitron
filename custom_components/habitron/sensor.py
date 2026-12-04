@@ -36,7 +36,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import HbtnAreaMixin, deviating_area_id, hbtn_device_info
+from ._helpers import (
+    HbtnAreaMixin,
+    async_subscribe_member,
+    deviating_area_id,
+    hbtn_device_info,
+)
 from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_SENSORS, SeaConfigEntry, SeaSensor
@@ -358,10 +363,21 @@ class HbtnSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
         """Return the display name of this sensor."""
         return self._attr_name
 
+    async def async_added_to_hass(self) -> None:
+        """Run when this Entity has been added to HA."""
+        await super().async_added_to_hass()
+        # The first refresh ran before the platform was set up.
+        self._refresh_native_value()
+
+    @callback
+    def _refresh_native_value(self) -> None:
+        """Read this sensor's value out of the model."""
+        self._attr_native_value = self._module.sensors[self._sensor_idx].value
+
     @callback
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""
-        self._attr_native_value = self._module.sensors[self._sensor_idx].value
+        self._refresh_native_value()
         self.async_write_ha_state()
 
 
@@ -431,26 +447,19 @@ class HbtnDescribedSensor(HbtnSensor):
         """Run when this Entity has been added to HA."""
         await super().async_added_to_hass()
         if (subscribe_fn := self.entity_description.subscribe_fn) is not None:
-            # Push subscription: keep HA state in sync whenever the member
-            # changes, independently of the coordinator's CRC-gated ticks.
-            subscribe_fn(self._module, self._sensor_idx).add_listener(
-                self._handle_coordinator_update
-            )
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Entity being removed from hass."""
-        if (subscribe_fn := self.entity_description.subscribe_fn) is not None:
-            subscribe_fn(self._module, self._sensor_idx).remove_listener(
-                self._handle_coordinator_update
+            # Updated on every poll, independently of the CRC-gated ticks.
+            async_subscribe_member(
+                self,
+                subscribe_fn(self._module, self._sensor_idx),
+                self._handle_coordinator_update,
             )
 
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator via the description."""
+    def _refresh_native_value(self) -> None:
+        """Read this sensor's value out of the model via the description."""
         self._attr_native_value = self.entity_description.value_fn(
             self._module, self._sensor_idx
         )
-        self.async_write_ha_state()
 
 
 HUMIDITY_DESCRIPTION = HbtnSensorEntityDescription(
@@ -537,20 +546,13 @@ class AnalogSensor(HbtnAreaMixin, HbtnSensor):
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
-        # Push subscription: keep HA state in sync whenever the bus member changes.
         await super().async_added_to_hass()
-        self.sensor.add_listener(self._handle_coordinator_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Entity being removed from hass."""
-        # The opposite of async_added_to_hass. Remove any registered call backs here.
-        self.sensor.remove_listener(self._handle_coordinator_update)
+        async_subscribe_member(self, self.sensor, self._handle_coordinator_update)
 
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _refresh_native_value(self) -> None:
+        """Read this sensor's value out of the model."""
         self._attr_native_value = self._module.analogins[self._sensor_idx].value
-        self.async_write_ha_state()
 
 
 class TemperatureSensor(HbtnSensor):
@@ -599,14 +601,8 @@ class EKeySensorId(HbtnSensor):
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
-        # Push subscription: keep HA state in sync whenever the bus member changes.
         await super().async_added_to_hass()
-        self.sensor.add_listener(self._handle_coordinator_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Entity being removed from hass."""
-        # The opposite of async_added_to_hass. Remove any registered call backs here.
-        self.sensor.remove_listener(self._handle_coordinator_update)
+        async_subscribe_member(self, self.sensor, self._handle_coordinator_update)
 
 
 class EKeySensorFngr(HbtnSensor):
@@ -629,14 +625,8 @@ class EKeySensorFngr(HbtnSensor):
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
-        # Push subscription: keep HA state in sync whenever the bus member changes.
         await super().async_added_to_hass()
-        self.sensor.add_listener(self._handle_coordinator_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Entity being removed from hass."""
-        # The opposite of async_added_to_hass. Remove any registered call backs here.
-        self.sensor.remove_listener(self._handle_coordinator_update)
+        async_subscribe_member(self, self.sensor, self._handle_coordinator_update)
 
 
 class HbtnDiagSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
@@ -669,13 +659,24 @@ class HbtnDiagSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
         """Return information to link this entity with the correct device."""
         return hbtn_device_info(self._module.uid)
 
+    async def async_added_to_hass(self) -> None:
+        """Run when this Entity has been added to HA."""
+        await super().async_added_to_hass()
+        # The first refresh ran before the platform was set up.
+        self._refresh_native_value()
+
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _refresh_native_value(self) -> None:
+        """Read this sensor's value out of the model."""
         if _host_diags_unavailable(self._module):
             self._attr_native_value = None
         else:
             self._attr_native_value = self._module.diags[self._diag_idx].value
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._refresh_native_value()
         self.async_write_ha_state()
 
 
@@ -700,6 +701,14 @@ class TemperatureDSensor(HostReadingMixin, HbtnDiagSensor):
         )
         self._attr_unique_id = f"{self._module.uid}_{key}"
         self._attr_name = diag.name
+        self._diag = diag
+
+    async def async_added_to_hass(self) -> None:
+        """Run when this Entity has been added to HA."""
+        await super().async_added_to_hass()
+        if isinstance(self._module, HbtnCoordinator):
+            # Host readings change while the bus CRC stays the same.
+            async_subscribe_member(self, self._diag, self._handle_coordinator_update)
 
 
 class StatusSensor(HbtnDiagSensor):
@@ -720,15 +729,13 @@ class StatusSensor(HbtnDiagSensor):
         self._attr_name = diag.name
 
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _refresh_native_value(self) -> None:
+        """Read this sensor's value and icon out of the model."""
         self._attr_native_value = self._module.diags[self._diag_idx].value
-        # Set the icon before writing state so it reflects the current value.
         if self._attr_native_value:
             self._attr_icon = "mdi:lan-disconnect"
         else:
             self._attr_icon = "mdi:lan-check"
-        self.async_write_ha_state()
 
 
 class LogicSensor(HbtnSensor):
@@ -752,10 +759,9 @@ class LogicSensor(HbtnSensor):
         self._attr_name = f"Cnt{logic.nmbr + 1}: {logic.name}"
 
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _refresh_native_value(self) -> None:
+        """Read this sensor's value out of the model."""
         self._attr_native_value = self._module.logic[self.idx].value
-        self.async_write_ha_state()
 
 
 class LogicSensorPush(LogicSensor):
@@ -763,14 +769,8 @@ class LogicSensorPush(LogicSensor):
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
-        # Push subscription: keep HA state in sync whenever the bus member changes.
         await super().async_added_to_hass()
-        self.logic.add_listener(self._handle_coordinator_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Entity being removed from hass."""
-        # The opposite of async_added_to_hass. Remove any registered call backs here.
-        self.logic.remove_listener(self._handle_coordinator_update)
+        async_subscribe_member(self, self.logic, self._handle_coordinator_update)
 
 
 class PercSensor(HostReadingMixin, HbtnSensor):
@@ -787,6 +787,7 @@ class PercSensor(HostReadingMixin, HbtnSensor):
     ) -> None:
         """Initialize the sensor."""
         super().__init__(cast("Module", module), perctg, coord, idx)
+        self._member = perctg
         self._is_diag = perctg.is_diagnostic
         # One class serves three readings; the key has to say which, or they
         # would share an id. Same keys as the core integration uses.
@@ -809,23 +810,28 @@ class PercSensor(HostReadingMixin, HbtnSensor):
                 False  # Entity will initially be disabled
             )
 
+    async def async_added_to_hass(self) -> None:
+        """Run when this Entity has been added to HA."""
+        await super().async_added_to_hass()
+        # Host readings change while the bus CRC stays the same.
+        async_subscribe_member(self, self._member, self._handle_coordinator_update)
+
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _refresh_native_value(self) -> None:
+        """Read this sensor's value out of the model."""
         if _host_diags_unavailable(self._module):
             self._attr_native_value = None
         elif self._is_diag:
             self._attr_native_value = self._module.diags[self._sensor_idx].value
         else:
             self._attr_native_value = self._module.sensors[self._sensor_idx].value
-        self.async_write_ha_state()
 
 
 class FrequencySensor(HostReadingMixin, HbtnSensor):
     """Representation of a frequency sensor."""
 
     _attr_device_class = SensorDeviceClass.FREQUENCY
-    _attr_native_unit_of_measurement = UnitOfFrequency.HERTZ
+    _attr_native_unit_of_measurement = UnitOfFrequency.MEGAHERTZ
 
     def __init__(
         self,
@@ -836,6 +842,7 @@ class FrequencySensor(HostReadingMixin, HbtnSensor):
     ) -> None:
         """Initialize the sensor."""
         super().__init__(cast("Module", module), freq, coord, idx)
+        self._member = freq
         self._is_diag = freq.is_diagnostic
         if self._attr_name.lower() == "cpu frequency":  # type: ignore[union-attr]
             self._attr_icon = "mdi:clock-fast"
@@ -850,16 +857,21 @@ class FrequencySensor(HostReadingMixin, HbtnSensor):
                 False  # Entity will initially be disabled
             )
 
+    async def async_added_to_hass(self) -> None:
+        """Run when this Entity has been added to HA."""
+        await super().async_added_to_hass()
+        # Host readings change while the bus CRC stays the same.
+        async_subscribe_member(self, self._member, self._handle_coordinator_update)
+
     @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
+    def _refresh_native_value(self) -> None:
+        """Read this sensor's value out of the model."""
         if _host_diags_unavailable(self._module):
             self._attr_native_value = None
         elif self._is_diag:
             self._attr_native_value = self._module.diags[self._sensor_idx].value
         else:
             self._attr_native_value = self._module.sensors[self._sensor_idx].value
-        self.async_write_ha_state()
 
 
 class HabitronClientSensor(SensorEntity):
@@ -963,20 +975,22 @@ class EKeyUserNameSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to the underlying sensor's push updates."""
         await super().async_added_to_hass()
-        self._module.sensors[self._nmbr].add_listener(self._handle_coordinator_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Unsubscribe from the underlying sensor's push updates."""
-        self._module.sensors[self._nmbr].remove_listener(
-            self._handle_coordinator_update
+        async_subscribe_member(
+            self, self._module.sensors[self._nmbr], self._handle_coordinator_update
         )
+        self._refresh_native_value()
 
     @callback
-    def _handle_coordinator_update(self) -> None:
+    def _refresh_native_value(self) -> None:
         """Show who the reader identified, as the library resolves it."""
         self._attr_native_value = decode_user(
             int(self._module.sensors[self._nmbr].value or 0), self._module.ids
         )
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._refresh_native_value()
         self.async_write_ha_state()
 
 
@@ -1012,18 +1026,20 @@ class EKeyFingerNameSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Subscribe to the underlying sensor's push updates."""
         await super().async_added_to_hass()
-        self._module.sensors[self._nmbr].add_listener(self._handle_coordinator_update)
-
-    async def async_will_remove_from_hass(self) -> None:
-        """Unsubscribe from the underlying sensor's push updates."""
-        self._module.sensors[self._nmbr].remove_listener(
-            self._handle_coordinator_update
+        async_subscribe_member(
+            self, self._module.sensors[self._nmbr], self._handle_coordinator_update
         )
+        self._refresh_native_value()
 
     @callback
-    def _handle_coordinator_update(self) -> None:
+    def _refresh_native_value(self) -> None:
         """Show which finger was presented, as the library resolves it."""
         self._attr_native_value = decode_finger(
             int(self._module.sensors[self._nmbr].value or 0)
         )
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        self._refresh_native_value()
         self.async_write_ha_state()

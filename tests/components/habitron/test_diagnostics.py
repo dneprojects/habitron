@@ -78,10 +78,11 @@ async def test_config_entry_diagnostics(hass: HomeAssistant) -> None:
 
     info = await async_get_config_entry_diagnostics(hass, entry)
 
-    assert info["config_entry"]["unique_id"] == MOCK_UID
+    # Both are the hub's LAN MAC.
+    assert info["config_entry"]["unique_id"] == "**REDACTED**"
     assert info["config_entry"]["data"]["websock_token"] == "**REDACTED**"
     assert info["config_entry"]["data"][KEY_PAIRING] == "**REDACTED**"
-    assert info["hub"]["uid"] == MOCK_UID
+    assert info["hub"]["uid"] == "**REDACTED**"
     assert info["hub"]["version"] == MOCK_VERSION
     assert info["hub"]["type"] == MOCK_HWTYPE
     assert info["router"]["module_count"] == 1
@@ -119,6 +120,8 @@ async def test_device_diagnostics_for_hub(hass: HomeAssistant) -> None:
     )
     info = await async_get_device_diagnostics(hass, entry, device)
     assert info["target"]["kind"] == "hub"
+    assert info["device_identifier"] == "**REDACTED**"
+    assert info["target"]["summary"]["uid"] == "**REDACTED**"
 
 
 async def test_device_diagnostics_for_router(hass: HomeAssistant) -> None:
@@ -163,7 +166,7 @@ async def test_config_entry_diagnostics_over_real_setup(
     info = await async_get_config_entry_diagnostics(hass, entry)
 
     assert info["config_entry"]["data"]["websock_token"] == "**REDACTED**"
-    assert info["hub"]["uid"] == MOCK_UID
+    assert info["hub"]["uid"] == "**REDACTED**"
     assert info["hub"]["version"] == MOCK_SMHUB_INFO["software"]["version"]
     assert info["router"]["module_count"] == 1
     assert info["modules"][0]["uid"] == "MOD-1"

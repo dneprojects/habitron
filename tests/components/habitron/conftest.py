@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable, Generator
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from habitron_client import HabitronClient, Router, SmartHub
 import pytest
@@ -71,6 +71,17 @@ def auto_enable_custom_integrations(
 
 
 @pytest.fixture
+def entity_registry_enabled_by_default() -> Generator[None]:
+    """Enable entities that are disabled by default."""
+    with patch(
+        "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
+        return_value=True,
+        new_callable=PropertyMock,
+    ):
+        yield
+
+
+@pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Build a ready-to-add Habitron config entry."""
     return MockConfigEntry(
@@ -109,6 +120,10 @@ def mock_habitron_client() -> Generator[MagicMock]:
             new=AsyncMock(return_value=None),
         ),
         patch(
+            "custom_components.habitron.config_flow.get_host_ip",
+            new=AsyncMock(return_value=MOCK_HOST),
+        ),
+        patch(
             "custom_components.habitron.config_flow.network.async_get_enabled_source_ips",
             new=AsyncMock(return_value=["192.168.1.10"]),
         ),
@@ -117,8 +132,8 @@ def mock_habitron_client() -> Generator[MagicMock]:
             new=fake_gethostbyname,
         ),
         patch(
-            "custom_components.habitron.coordinator.get_own_ip",
-            return_value="192.168.1.10",
+            "custom_components.habitron.coordinator.network.async_get_source_ip",
+            new=AsyncMock(return_value="192.168.1.10"),
         ),
         patch(
             "custom_components.habitron.coordinator.get_host_ip",
@@ -280,8 +295,8 @@ def real_setup(
                 return_value=client,
             ),
             patch(
-                "custom_components.habitron.coordinator.get_own_ip",
-                return_value="192.168.1.10",
+                "custom_components.habitron.coordinator.network.async_get_source_ip",
+                new=AsyncMock(return_value="192.168.1.10"),
             ),
             patch(
                 "custom_components.habitron.coordinator.get_host_ip",

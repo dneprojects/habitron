@@ -1,11 +1,25 @@
 """Tests for the Habitron sensor platform."""
 
+from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from habitron_client import Area, async_build_hub
+from freezegun.api import FrozenDateTimeFactory
+from habitron_client import (
+    Area,
+    Diagnostic,
+    Module,
+    Router,
+    Sensor,
+    SmartHub,
+    async_build_hub,
+)
 import pytest
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
-from custom_components.habitron.const import DOMAIN
+from custom_components.habitron.const import DOMAIN, SCAN_INTERVAL
 from custom_components.habitron.coordinator import HbtnCoordinator
 from custom_components.habitron.sensor import (
     AIRQUALITY_DESCRIPTION,
@@ -25,7 +39,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .const import MOCK_SMHUB_INFO
+from .const import MOCK_HOST, MOCK_SMHUB_INFO, MOCK_UID
 
 
 def _make_module(uid: str = "MOD-1") -> MagicMock:
@@ -214,7 +228,7 @@ async def test_router_sensor_subscribes_to_member(
         await entity.async_added_to_hass()
     getattr(module, source)[0].add_listener.assert_called_once()
 
-    await entity.async_will_remove_from_hass()
+    entity._call_on_remove_callbacks()
     getattr(module, source)[0].remove_listener.assert_called_once()
 
 
@@ -548,120 +562,91 @@ def test_hbtn_diag_sensor_device_info_links_module() -> None:
     assert ("habitron", "MOD-1") in entity.device_info["identifiers"]
 
 
-async def test_analog_sensor_add_listener() -> None:
-    """AnalogSensor.async_added_to_hass registers the input callback."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor()
-    desc.add_listener = MagicMock()
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = AnalogSensor(mod, desc, coord, 0)
-    with patch(
-        "homeassistant.helpers.update_coordinator."
-        "CoordinatorEntity.async_added_to_hass",
-        new=AsyncMock(),
-    ):
-        await entity.async_added_to_hass()
-    desc.add_listener.assert_called()
-
-
-async def test_analog_sensor_remove_listener() -> None:
-    """AnalogSensor.async_will_remove_from_hass removes the callback."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor()
-    desc.remove_listener = MagicMock()
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = AnalogSensor(mod, desc, coord, 0)
-    await entity.async_will_remove_from_hass()
-    desc.remove_listener.assert_called()
-
-
-async def test_ekey_id_sensor_add_listener() -> None:
-    """EKeySensorId registers the descriptor callback."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name="Identifier")
-    desc.add_listener = MagicMock()
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = EKeySensorId(mod, desc, coord, 0)
-    with patch(
-        "homeassistant.helpers.update_coordinator."
-        "CoordinatorEntity.async_added_to_hass",
-        new=AsyncMock(),
-    ):
-        await entity.async_added_to_hass()
-    desc.add_listener.assert_called()
-
-
-async def test_ekey_id_sensor_remove_listener() -> None:
-    """EKeySensorId removes its descriptor callback."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name="Identifier")
-    desc.remove_listener = MagicMock()
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = EKeySensorId(mod, desc, coord, 0)
-    await entity.async_will_remove_from_hass()
-    desc.remove_listener.assert_called()
-
-
-async def test_ekey_fngr_sensor_add_listener() -> None:
-    """EKeySensorFngr registers the descriptor callback."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name="Finger")
-    desc.add_listener = MagicMock()
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = EKeySensorFngr(mod, desc, coord, 0)
-    with patch(
-        "homeassistant.helpers.update_coordinator."
-        "CoordinatorEntity.async_added_to_hass",
-        new=AsyncMock(),
-    ):
-        await entity.async_added_to_hass()
-    desc.add_listener.assert_called()
-
-
-async def test_ekey_fngr_sensor_remove_listener() -> None:
-    """EKeySensorFngr removes its descriptor callback."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name="Finger")
-    desc.remove_listener = MagicMock()
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = EKeySensorFngr(mod, desc, coord, 0)
-    await entity.async_will_remove_from_hass()
-    desc.remove_listener.assert_called()
-
-
-async def test_logic_sensor_push_add_listener() -> None:
-    """LogicSensorPush registers the logic callback."""
-    mod = _make_hbtnsensor_module()
-    logic = MagicMock()
-    logic.nmbr = 0
+def _logic_member() -> MagicMock:
+    logic = _make_sensor_descriptor(name="Counter")
     logic.idx = 0
-    logic.name = "Counter"
     logic.type = 5
-    logic.add_listener = MagicMock()
+    return logic
+
+
+def _host_coordinator() -> MagicMock:
+    """A coordinator standing in for the hub, as the platform passes it."""
+    hub = MagicMock(spec=HbtnCoordinator)
+    hub.uid = "HUB-1"
+    hub.host_diags_valid = True
+    hub.sensors = {0: _make_value(40.0)}
+    hub.diags = {0: _make_value(1500)}
+    return hub
+
+
+@pytest.mark.parametrize(
+    ("entity_cls", "make_owner", "make_member"),
+    [
+        pytest.param(AnalogSensor, _make_hbtnsensor_module, _make_sensor_descriptor),
+        pytest.param(EKeySensorId, _make_hbtnsensor_module, _make_sensor_descriptor),
+        pytest.param(EKeySensorFngr, _make_hbtnsensor_module, _make_sensor_descriptor),
+        pytest.param(LogicSensorPush, _make_hbtnsensor_module, _logic_member),
+        pytest.param(
+            PercSensor,
+            _host_coordinator,
+            lambda: _make_sensor_descriptor(name="Memory usage", type_=2),
+            id="PercSensor-host",
+        ),
+        pytest.param(
+            FrequencySensor,
+            _host_coordinator,
+            lambda: _make_sensor_descriptor(name="CPU Frequency", type_=TYPE_DIAG_CODE),
+            id="FrequencySensor-host",
+        ),
+        pytest.param(
+            TemperatureDSensor,
+            _host_coordinator,
+            lambda: _make_sensor_descriptor(
+                name="CPU Temperature", type_=TYPE_DIAG_CODE
+            ),
+            id="TemperatureDSensor-host",
+        ),
+    ],
+)
+async def test_push_sensor_listener_lifecycle(
+    entity_cls: type[HbtnSensor | HbtnDiagSensor],
+    make_owner: Callable[[], MagicMock],
+    make_member: Callable[[], MagicMock],
+) -> None:
+    """Push sensors subscribe on add and unsubscribe through the on-remove callbacks.
+
+    The on-remove callbacks also run when adding the entity fails after it
+    subscribed; ``async_will_remove_from_hass`` does not.
+    """
+    owner = make_owner()
+    member = make_member()
     coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = LogicSensorPush(mod, logic, coord, 0)
+    entity = entity_cls(owner, member, coord, 0)
     with patch(
         "homeassistant.helpers.update_coordinator."
         "CoordinatorEntity.async_added_to_hass",
         new=AsyncMock(),
     ):
         await entity.async_added_to_hass()
-    logic.add_listener.assert_called()
+    member.add_listener.assert_called_once_with(entity._handle_coordinator_update)
+
+    entity._call_on_remove_callbacks()
+    member.remove_listener.assert_called_once_with(entity._handle_coordinator_update)
 
 
-async def test_logic_sensor_push_remove_listener() -> None:
-    """LogicSensorPush removes the logic callback on remove."""
-    mod = _make_hbtnsensor_module()
-    logic = MagicMock()
-    logic.nmbr = 0
-    logic.idx = 0
-    logic.name = "Counter"
-    logic.type = 5
-    logic.remove_listener = MagicMock()
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = LogicSensorPush(mod, logic, coord, 0)
-    await entity.async_will_remove_from_hass()
-    logic.remove_listener.assert_called()
+async def test_bus_power_temperature_is_not_subscribed() -> None:
+    """Only the hub's readings bypass the CRC; a module diag follows the coordinator."""
+    diag = _make_sensor_descriptor(name="PowerTemp", type_=TYPE_DIAG_CODE)
+    entity = TemperatureDSensor(
+        _make_hbtnsensor_module(), diag, MagicMock(spec=DataUpdateCoordinator), 0
+    )
+    with patch(
+        "homeassistant.helpers.update_coordinator."
+        "CoordinatorEntity.async_added_to_hass",
+        new=AsyncMock(),
+    ):
+        await entity.async_added_to_hass()
+    diag.add_listener.assert_not_called()
 
 
 def test_perc_sensor_normal_branch_reads_sensors() -> None:
@@ -1211,3 +1196,145 @@ def test_ekey_finger_name_states(raw: int, expected: str | None) -> None:
     entity.async_write_ha_state = MagicMock()
     entity._handle_coordinator_update()
     assert entity._attr_native_value == expected
+
+
+@pytest.fixture
+def setup_with_model(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_config_entry: MockConfigEntry,
+    mock_habitron_client: MagicMock,
+    mock_ws_provider: MagicMock,
+) -> Callable[[Router, SmartHub], Awaitable[MockConfigEntry]]:
+    """Set the entry up over a given bus model, with a real first refresh."""
+
+    async def _setup(router: Router, hub: SmartHub) -> MockConfigEntry:
+        async def _async_setup(coordinator: HbtnCoordinator) -> None:
+            coordinator._client = AsyncMock()
+            coordinator._client.handle_firmware.return_value = (b"", 0)
+            coordinator.host = MOCK_HOST
+            coordinator.hub = hub
+            coordinator.router = router
+
+        mock_config_entry.add_to_hass(hass)
+        with (
+            patch.object(HbtnCoordinator, "async_setup", new=_async_setup),
+            patch(
+                "custom_components.habitron.coordinator.async_refresh_system",
+                new=AsyncMock(return_value=4711),
+            ),
+            patch(
+                "custom_components.habitron.coordinator.async_refresh_hub",
+                new=AsyncMock(),
+            ),
+        ):
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            await hass.async_block_till_done()
+        return mock_config_entry
+
+    return _setup
+
+
+def _model() -> tuple[Router, SmartHub]:
+    """A bus with one temperature sensor and a hub with live host readings."""
+    hub = SmartHub(uid=MOCK_UID, host_valid=True)
+    hub.sensors = [Sensor(name="Memory usage", nmbr=0, type=2, value=40.0)]
+    hub.diags = [
+        Diagnostic(name="CPU load", nmbr=0, type=TYPE_DIAG_CODE, value=10.0),
+        Diagnostic(name="CPU Frequency", nmbr=1, type=TYPE_DIAG_CODE, value=1500),
+    ]
+    router = Router(uid="rt_1", name="Router")
+    router.voltages = [Diagnostic(name="Voltage 5V", nmbr=0, type=1, value=5.0)]
+    router.modules = [
+        Module(
+            uid="MOD-1",
+            addr=5,
+            typ=b"\x01\x02",
+            name="Mod 1",
+            sensors=[Sensor(name="Temperature", nmbr=0, type=1, value=21.5)],
+        )
+    ]
+    return router, hub
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.parametrize(
+    ("unique_id", "state", "unit"),
+    [
+        pytest.param("MOD-1_temperature", "21.5", "°C", id="polled-module"),
+        pytest.param("rt_1_voltage_0", "5.0", "V", id="router"),
+        pytest.param(f"{MOCK_UID}_memory_usage", "40.0", "%", id="hub-memory"),
+        pytest.param(f"{MOCK_UID}_cpu_frequency", "1500", "MHz", id="hub-cpu-freq"),
+    ],
+)
+async def test_sensors_start_with_the_model_value(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    setup_with_model: Callable[[Router, SmartHub], Awaitable[MockConfigEntry]],
+    unique_id: str,
+    state: str,
+    unit: str,
+) -> None:
+    """The first refresh runs before the platform, so entities read the model on add."""
+    await setup_with_model(*_model())
+
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+    sensor_state = hass.states.get(entity_id)
+    assert sensor_state.state == state
+    assert sensor_state.attributes["unit_of_measurement"] == unit
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_member_updates_reach_states_while_the_bus_crc_is_unchanged(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+    setup_with_model: Callable[[Router, SmartHub], Awaitable[MockConfigEntry]],
+) -> None:
+    """Router and host readings change state without a coordinator fan-out."""
+    router, hub = _model()
+    entry = await setup_with_model(router, hub)
+    coordinator: HbtnCoordinator = entry.runtime_data
+    entity_ids = {
+        unique_id: entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+        for unique_id in (
+            "rt_1_voltage_0",
+            f"{MOCK_UID}_memory_usage",
+            f"{MOCK_UID}_cpu_load",
+        )
+    }
+
+    async def _refresh_system(*_: object, **__: object) -> int:
+        router.voltages[0].value = 5.2
+        router.voltages[0].notify()
+        return 4711
+
+    async def _refresh_hub(*_: object, **__: object) -> None:
+        hub.sensors[0].value = 55.0
+        hub.sensors[0].notify()
+        hub.diags[0].value = 80.0
+        hub.diags[0].notify()
+
+    with (
+        patch(
+            "custom_components.habitron.coordinator.async_refresh_system",
+            new=_refresh_system,
+        ),
+        patch(
+            "custom_components.habitron.coordinator.async_refresh_hub",
+            new=_refresh_hub,
+        ),
+        patch.object(
+            coordinator,
+            "async_update_listeners",
+            wraps=coordinator.async_update_listeners,
+        ) as fan_out,
+    ):
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    fan_out.assert_not_called()
+    assert hass.states.get(entity_ids["rt_1_voltage_0"]).state == "5.2"
+    assert hass.states.get(entity_ids[f"{MOCK_UID}_memory_usage"]).state == "55.0"
+    assert hass.states.get(entity_ids[f"{MOCK_UID}_cpu_load"]).state == "80.0"

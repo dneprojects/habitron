@@ -7,6 +7,7 @@ from typing import Any, Final, cast
 
 from habitron_client import HabitronAuthError, HabitronError, HabitronTimeoutError
 
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -85,6 +86,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
     set_up = False
     try:
         coordinator = HbtnCoordinator(hass, entry)
+        # Before connecting, so a failed setup still releases the client.
+        entry.async_on_unload(coordinator.async_close)
         await coordinator.async_setup()
         # Central first refresh — done once here instead of per platform.
         await coordinator.async_config_entry_first_refresh()
@@ -161,14 +164,17 @@ async def async_remove_config_entry_device(
     config_entry: HabitronConfigEntry,
     device_entry: DeviceEntry,
 ) -> bool:
-    """Remove a config entry from a device."""
+    """Allow removing only devices that are no longer on the bus."""
     if config_entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SEA:
         return False
+    if config_entry.state is not ConfigEntryState.LOADED:
+        return False
     coordinator = config_entry.runtime_data
+    present_uids = {coordinator.uid, coordinator.router.uid}
+    present_uids.update(module.uid for module in coordinator.router.modules)
     return not any(
-        identifier
+        identifier[0] == DOMAIN and identifier[1] in present_uids
         for identifier in device_entry.identifiers
-        if identifier[0] == DOMAIN and identifier[1] == coordinator.uid
     )
 
 
@@ -183,7 +189,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: HabitronConfigEntry) ->
     coordinator = entry.runtime_data
     if coordinator.ws_provider is not None:
         coordinator.ws_provider.async_close()
-    await coordinator.async_close()
 
     # Services are registered globally on DOMAIN, not per entry. Only
     # tear them down once the last loaded hub is gone, otherwise a
@@ -212,22 +217,16 @@ def _async_cleanup_stale_devices(
     entry: HabitronConfigEntry,
     coordinator: HbtnCoordinator,
 ) -> None:
-    """Remove device-registry entries whose Habitron module is gone.
-
-    Run after ``HbtnCoordinator.async_setup`` populates ``router.modules``. The
-    hub device and the router device are kept; everything else identified
-    by ``(DOMAIN, <some uid>)`` is removed if that uid is no longer in
-    the router's current module list.
-    """
+    """Remove devices whose Habitron module is gone."""
     keep_uids: set[str] = {coordinator.uid, coordinator.router.uid, SEA_ID}
     keep_uids.update(module.uid for module in coordinator.router.modules)
 
     dev_reg = dr.async_get(hass)
     for device in dr.async_entries_for_config_entry(dev_reg, entry.entry_id):
-        for identifier in device.identifiers:
-            if identifier[0] == DOMAIN and identifier[1] not in keep_uids:
-                dev_reg.async_remove_device(device.id)
-                break
+        # Stale only when none of its Habitron uids is on the bus.
+        habitron_uids = {uid for domain, uid in device.identifiers if domain == DOMAIN}
+        if habitron_uids and habitron_uids.isdisjoint(keep_uids):
+            dev_reg.async_remove_device(device.id)
 
 
 # The three mode selects a Smart Controller used to carry, by unique_id suffix.

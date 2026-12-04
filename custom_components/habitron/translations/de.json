@@ -176,6 +176,9 @@
       "wind": {
         "name": "Wind"
       },
+      "wind_peak": {
+        "name": "Windspitze"
+      },
       "logic_state": {
         "name": "Zähler"
       },

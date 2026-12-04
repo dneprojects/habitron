@@ -185,15 +185,10 @@ async def test_shutter_listener_lifecycle() -> None:
             "CoordinatorEntity.async_added_to_hass",
             new=AsyncMock(),
         ),
-        patch(
-            "homeassistant.helpers.update_coordinator."
-            "CoordinatorEntity.async_will_remove_from_hass",
-            new=AsyncMock(),
-        ),
     ):
         await entity.async_added_to_hass()
         assert len(cover._listeners) == 1
-        await entity.async_will_remove_from_hass()
+        entity._call_on_remove_callbacks()
         assert len(cover._listeners) == 0
 
 
