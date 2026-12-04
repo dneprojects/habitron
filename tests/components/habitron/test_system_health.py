@@ -1,15 +1,22 @@
 """Tests for the Habitron system_health info."""
 
-from unittest.mock import MagicMock
+from collections.abc import Generator
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from custom_components.habitron.system_health import system_health_info
 from homeassistant.core import HomeAssistant
 
 
-def _patch_integration_manifest(hass: HomeAssistant, version: str) -> None:
-    """Stand in for HA's loader so ``system_health_info`` finds a version."""
-    integrations = hass.data.setdefault("integrations", {})
-    integrations["habitron"] = MagicMock(manifest={"version": version})
+@pytest.fixture(autouse=True)
+def mock_integration_version() -> Generator[None]:
+    """Report a fixed integration version."""
+    with patch(
+        "custom_components.habitron.system_health.async_get_integration",
+        new=AsyncMock(return_value=MagicMock(version="2.6.3")),
+    ):
+        yield
 
 
 def _make_hub_entry(modules: int, sys_ok: bool) -> MagicMock:
@@ -29,7 +36,6 @@ def _make_hub_entry(modules: int, sys_ok: bool) -> MagicMock:
 
 async def test_no_hubs(hass: HomeAssistant) -> None:
     """No loaded hubs reports ``no hubs`` and zero counts."""
-    _patch_integration_manifest(hass, "2.6.3")
     info = await system_health_info(hass)
     assert info == {
         "hbtn_version": "2.6.3",
@@ -41,7 +47,6 @@ async def test_no_hubs(hass: HomeAssistant) -> None:
 
 async def test_single_healthy_hub(hass: HomeAssistant) -> None:
     """A single hub reporting ``_sys_ok=True`` is shown as 'ok'."""
-    _patch_integration_manifest(hass, "2.6.3")
     entry = _make_hub_entry(modules=3, sys_ok=True)
     hass.config_entries.async_loaded_entries = MagicMock(return_value=[entry])
     info = await system_health_info(hass)
@@ -55,7 +60,6 @@ async def test_single_healthy_hub(hass: HomeAssistant) -> None:
 
 async def test_aggregates_module_counts_across_hubs(hass: HomeAssistant) -> None:
     """Module count is summed across all configured hubs."""
-    _patch_integration_manifest(hass, "2.6.3")
     entries = [
         _make_hub_entry(modules=2, sys_ok=True),
         _make_hub_entry(modules=1, sys_ok=True),
@@ -69,7 +73,6 @@ async def test_aggregates_module_counts_across_hubs(hass: HomeAssistant) -> None
 
 async def test_status_errors_when_any_hub_fails(hass: HomeAssistant) -> None:
     """Router status flips to 'errors' as soon as any hub reports a problem."""
-    _patch_integration_manifest(hass, "2.6.3")
     entries = [
         _make_hub_entry(modules=0, sys_ok=True),
         _make_hub_entry(modules=0, sys_ok=False),

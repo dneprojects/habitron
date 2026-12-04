@@ -93,7 +93,7 @@ class HbtnClimate(CoordinatorEntity[HbtnCoordinator], ClimateEntity):
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.TARGET_TEMPERATURE
     )
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _enable_turn_on_off_backwards_compatibility = False
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL, HVACMode.HEAT_COOL]
 
@@ -121,8 +121,8 @@ class HbtnClimate(CoordinatorEntity[HbtnCoordinator], ClimateEntity):
         self._curr_temperature = 20.0
         self._curr_humidity: float | None = None
 
-        self._attr_target_temperature_high = 25.0
-        self._attr_target_temperature_low = 15.0
+        self._attr_native_target_temperature_high = 25.0
+        self._attr_native_target_temperature_low = 15.0
         self._attr_target_temperature_step = 0.5
         self._update_local_state()
 
@@ -149,7 +149,7 @@ class HbtnClimate(CoordinatorEntity[HbtnCoordinator], ClimateEntity):
         return 27.5
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return sensed temperature."""
         return self._curr_temperature
 
@@ -159,7 +159,7 @@ class HbtnClimate(CoordinatorEntity[HbtnCoordinator], ClimateEntity):
         return round(self._curr_humidity) if self._curr_humidity is not None else None
 
     @property
-    def target_temperature(self) -> float:
+    def native_target_temperature(self) -> float:
         """Return active target temperature."""
         return self._target_temperature
 

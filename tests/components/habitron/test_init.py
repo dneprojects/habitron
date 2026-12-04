@@ -4,9 +4,16 @@ from collections.abc import Awaitable, Callable
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from habitron_client import HabitronError, Router, SmartController
+from freezegun.api import FrozenDateTimeFactory
+from habitron_client import (
+    HabitronAuthError,
+    HabitronError,
+    HabitronTimeoutError,
+    Router,
+    SmartController,
+)
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.habitron import (
     _async_cleanup_group0_mode_entities,
@@ -15,15 +22,18 @@ from custom_components.habitron import (
     _legacy_suffixed_sensor_uid,
     _uid_scheme_rule,
     async_remove_config_entry_device,
-    async_unload_entry,
 )
-from custom_components.habitron.const import DOMAIN, KEY_TOKEN
+from custom_components.habitron.const import DOMAIN, KEY_TOKEN, SCAN_INTERVAL
 from custom_components.habitron.services import SERVICE_HUB_RESTART
 from custom_components.habitron.ws_provider.provider import loaded_providers
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 
 from .const import MOCK_HOST, MOCK_UID
 
@@ -266,7 +276,16 @@ async def test_setup_entry_oserror_marks_retry(
     }
 
 
-async def test_setup_entry_failure_closes_the_provider(
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(TimeoutError("hub silent"), id="timeout"),
+        pytest.param(ConnectionRefusedError("hub refused"), id="refused"),
+        pytest.param(OSError("network down"), id="oserror"),
+        pytest.param(HabitronError("protocol glitch"), id="habitron_error"),
+    ],
+)
+async def test_setup_entry_post_refresh_errors_are_not_masked(
     hass: HomeAssistant,
     setup_homeassistant: None,
     mock_config_entry: MockConfigEntry,
@@ -274,25 +293,56 @@ async def test_setup_entry_failure_closes_the_provider(
     mock_coordinator_setup: None,
     mock_ws_provider: MagicMock,
     mock_coordinator_refresh: AsyncMock,
+    side_effect: Exception,
 ) -> None:
-    """A setup that fails after the provider exists leaves no provider behind.
+    """An error after the first refresh is a setup error, not a retry.
 
-    Unload never runs for it, so the provider stayed registered for the
-    cameras next to the one of the retry.
+    The failed setup still runs the on-unload callbacks, so no provider is left
+    registered for the cameras.
     """
     mock_config_entry.add_to_hass(hass)
     with patch(
         "custom_components.habitron._async_cleanup_stale_devices",
-        side_effect=OSError("hub gone"),
+        side_effect=side_effect,
     ):
         assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
         await hass.async_block_till_done()
-    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert loaded_providers(hass) == []
     mock_ws_provider.return_value.assert_called_once()
 
 
-async def test_unload_entry_returns_false_when_platform_unload_fails(
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        pytest.param(TimeoutError("hub silent"), id="timeout"),
+        pytest.param(HabitronTimeoutError("hub silent"), id="library_timeout"),
+        pytest.param(ConnectionRefusedError("hub refused"), id="refused"),
+        pytest.param(OSError("network down"), id="oserror"),
+        pytest.param(HabitronError("protocol glitch"), id="habitron_error"),
+        pytest.param(HabitronAuthError("refused"), id="pairing_refused"),
+    ],
+)
+async def test_setup_entry_build_errors_mark_retry(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_config_entry: MockConfigEntry,
+    mock_habitron_client: MagicMock,
+    mock_ws_provider: MagicMock,
+    side_effect: Exception,
+) -> None:
+    """A failure while connecting and building the model is retried."""
+    mock_config_entry.add_to_hass(hass)
+    with patch(
+        "custom_components.habitron.coordinator.HbtnCoordinator.async_setup",
+        side_effect=side_effect,
+    ):
+        assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_unload_entry_fails_when_platform_unload_fails(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
 ) -> None:
@@ -303,8 +353,8 @@ async def test_unload_entry_returns_false_when_platform_unload_fails(
         "async_unload_platforms",
         return_value=False,
     ):
-        ok = await async_unload_entry(hass, setup_integration)
-    assert ok is False
+        assert not await hass.config_entries.async_unload(setup_integration.entry_id)
+    assert setup_integration.state is ConfigEntryState.FAILED_UNLOAD
 
 
 async def test_setup_entry_removes_stale_device(
@@ -719,3 +769,60 @@ async def test_the_old_display_notify_is_revived(hass: HomeAssistant) -> None:
     _async_migrate_unique_ids(hass, entry, (_uid_scheme_rule(_model_for_migration()),))
 
     assert ent_reg.async_get(existing.entity_id).unique_id == "MOD-1_message"
+
+
+async def test_router_issue_clears_without_any_entity(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    freezer: FrozenDateTimeFactory,
+    setup_homeassistant: None,
+    mock_config_entry: MockConfigEntry,
+    mock_habitron_client: MagicMock,
+    mock_coordinator_setup: None,
+    mock_ws_provider: MagicMock,
+) -> None:
+    """The coordinator keeps polling without entities, so a router issue clears."""
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.habitron.coordinator.async_refresh_system",
+            new=AsyncMock(return_value=4711),
+        ),
+        patch(
+            "custom_components.habitron.coordinator.async_refresh_hub",
+            new=AsyncMock(),
+        ),
+        patch.object(hass.config_entries, "async_forward_entry_setups"),
+    ):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+        router = mock_config_entry.runtime_data.router
+        issue_id = f"router_system_error_{router.uid}"
+
+        router.sys_ok = False
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+        router.sys_ok = True
+        freezer.tick(SCAN_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_router_issue_is_cleared_when_the_entry_unloads(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    setup_integration: MockConfigEntry,
+) -> None:
+    """The on-unload callback deletes an open router issue."""
+    coordinator = setup_integration.runtime_data
+    coordinator.router.sys_ok = False
+    coordinator._update_router_issue()
+    issue_id = f"router_system_error_{coordinator.router.uid}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None

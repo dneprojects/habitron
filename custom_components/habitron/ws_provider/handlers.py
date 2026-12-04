@@ -12,7 +12,7 @@ import base64
 import logging
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio
 from webrtc_models import RTCIceCandidateInit
 
 from homeassistant.components import websocket_api
@@ -91,8 +91,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
     # --- WebSocket Command Handlers ---
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): "habitron/voice_pipeline_status",
-            vol.Required("disabled"): bool,
+            probatio.Required("type"): "habitron/voice_pipeline_status",
+            probatio.Required("disabled"): bool,
         }
     )
     @websocket_api.async_response
@@ -133,8 +133,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): "habitron/voice_pipeline_start",
-            vol.Required(
+            probatio.Required("type"): "habitron/voice_pipeline_start",
+            probatio.Required(
                 "payload"
             ): dict,  # reserved for future fields; currently sent empty
         }
@@ -221,8 +221,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): "habitron/voice_audio_chunk",
-            vol.Required("payload"): str,  # base64 encoded string
+            probatio.Required("type"): "habitron/voice_audio_chunk",
+            probatio.Required("payload"): str,  # base64 encoded string
         }
     )
     @websocket_api.async_response
@@ -251,7 +251,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         # No result message is sent back for chunks to minimize overhead
 
     @websocket_api.websocket_command(
-        {vol.Required("type"): "habitron/voice_pipeline_abort"}
+        {probatio.Required("type"): "habitron/voice_pipeline_abort"}
     )
     @websocket_api.async_response
     async def handle_voice_pipeline_abort(
@@ -275,7 +275,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         connection.send_result(msg["id"])
 
     @websocket_api.websocket_command(
-        {vol.Required("type"): "habitron/voice_pipeline_end"}
+        {probatio.Required("type"): "habitron/voice_pipeline_end"}
     )
     @websocket_api.async_response
     async def handle_voice_pipeline_end(
@@ -304,7 +304,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         connection.send_result(msg["id"])  # Acknowledge command
 
     @websocket_api.websocket_command(
-        {vol.Required("type"): "habitron/tts_playback_finished"}
+        {probatio.Required("type"): "habitron/tts_playback_finished"}
     )
     @websocket_api.async_response
     async def handle_tts_playback_finished(
@@ -335,9 +335,9 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): "habitron/register_stream",
-            vol.Required("stream_name"): str,
-            vol.Required("version"): str,
+            probatio.Required("type"): "habitron/register_stream",
+            probatio.Required("stream_name"): str,
+            probatio.Required("version"): str,
         }
     )
     @websocket_api.async_response
@@ -391,10 +391,10 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): "habitron/webrtc_answer",
-            vol.Required("session_id"): str,
-            vol.Required("sdp"): vol.Any(str, None),
-            vol.Required("stream_name"): vol.Any(str, None),
+            probatio.Required("type"): "habitron/webrtc_answer",
+            probatio.Required("session_id"): str,
+            probatio.Required("sdp"): probatio.Any(str, None),
+            probatio.Required("stream_name"): probatio.Any(str, None),
         }
     )
     @websocket_api.async_response
@@ -420,11 +420,11 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): "habitron/webrtc_candidate",
-            vol.Required("session_id"): str,
-            vol.Optional("candidate"): vol.Any(str, None),
-            vol.Optional("sdp_mid"): vol.Any(str, None),
-            vol.Optional("sdp_m_line_index"): vol.Any(int, None),
+            probatio.Required("type"): "habitron/webrtc_candidate",
+            probatio.Required("session_id"): str,
+            probatio.Optional("candidate"): probatio.Any(str, None),
+            probatio.Optional("sdp_mid"): probatio.Any(str, None),
+            probatio.Optional("sdp_m_line_index"): probatio.Any(int, None),
         }
     )
     @websocket_api.async_response
@@ -459,10 +459,10 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): "habitron/snapshot_result",
-            vol.Required("request_id"): str,
-            vol.Optional("data"): str,  # Base64 encoded image data
-            vol.Optional("error"): str,  # Error message if snapshot failed
+            probatio.Required("type"): "habitron/snapshot_result",
+            probatio.Required("request_id"): str,
+            probatio.Optional("data"): str,  # Base64 encoded image data
+            probatio.Optional("error"): str,  # Error message if snapshot failed
         }
     )
     @websocket_api.async_response
@@ -526,8 +526,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): "habitron/call_announcement",
-            vol.Required("message"): str,  # message to announce
+            probatio.Required("type"): "habitron/call_announcement",
+            probatio.Required("message"): str,  # message to announce
         }
     )
     @websocket_api.async_response
@@ -585,9 +585,9 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): "habitron/update_media_state",
-            vol.Required("state"): str,  # e.g., "playing", "paused", "idle"
-            vol.Optional("attributes"): dict,  # e.g., {"volume_level": 0.5}
+            probatio.Required("type"): "habitron/update_media_state",
+            probatio.Required("state"): str,  # e.g., "playing", "paused", "idle"
+            probatio.Optional("attributes"): dict,  # e.g., {"volume_level": 0.5}
         }
     )
     @websocket_api.async_response
@@ -616,7 +616,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             )
 
     @websocket_api.websocket_command(
-        {vol.Required("type"): "habitron/media_next_track"}
+        {probatio.Required("type"): "habitron/media_next_track"}
     )
     @websocket_api.async_response
     async def handle_media_next_track(
@@ -641,7 +641,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         connection.send_result(msg["id"], {"success": success})
 
     @websocket_api.websocket_command(
-        {vol.Required("type"): "habitron/media_previous_track"}
+        {probatio.Required("type"): "habitron/media_previous_track"}
     )
     @websocket_api.async_response
     async def handle_media_previous_track(
@@ -667,8 +667,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
     @websocket_api.websocket_command(
         {
-            vol.Required("type"): "habitron/report_state",
-            vol.Required("payload"): dict,
+            probatio.Required("type"): "habitron/report_state",
+            probatio.Required("payload"): dict,
         }
     )
     @websocket_api.async_response

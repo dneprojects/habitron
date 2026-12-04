@@ -14,10 +14,7 @@ from habitron_client import (
     async_build_hub,
 )
 import pytest
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-)
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.habitron.const import DOMAIN, SCAN_INTERVAL
 from custom_components.habitron.coordinator import HbtnCoordinator

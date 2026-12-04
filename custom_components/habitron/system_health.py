@@ -4,7 +4,9 @@ from typing import Any
 
 from homeassistant.components import system_health
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.loader import async_get_integration
 
+from .const import DOMAIN
 from .coordinator import hub_entries
 
 
@@ -28,10 +30,9 @@ def _aggregate_router_status(hubs: list[Any]) -> str:
 async def system_health_info(hass: HomeAssistant) -> dict[str, Any]:
     """Get info for the info page."""
     hubs = [entry.runtime_data for entry in hub_entries(hass)]
+    integration = await async_get_integration(hass, DOMAIN)
     return {
-        "hbtn_version": hass.data["integrations"]["habitron"].manifest.get(
-            "version", "0.0.0"
-        ),
+        "hbtn_version": str(integration.version or "0.0.0"),
         "hub_count": len(hubs),
         "router_status": _aggregate_router_status(hubs),
         "module_count": sum(len(hub.router.modules) for hub in hubs),

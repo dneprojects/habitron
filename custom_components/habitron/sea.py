@@ -122,7 +122,9 @@ class SeaCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _update_device(self) -> None:
         registry = dr.async_get(self.hass)
-        if device := registry.async_get_device({(DOMAIN, SEA_ID)}):
+        if device := registry.async_get_device_by_identifier(
+            (DOMAIN, SEA_ID), self.config_entry.entry_id
+        ):
             registry.async_update_device(
                 device.id,
                 sw_version=self.info.get("version"),
@@ -143,7 +145,7 @@ class SeaCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ) from err
 
 
-async def async_setup_sea_entry(hass: HomeAssistant, entry: SeaConfigEntry) -> bool:
+async def async_setup_sea_entry(hass: HomeAssistant, entry: SeaConfigEntry) -> None:
     """Set up the SEA add-on entry."""
     coordinator = SeaCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
@@ -152,12 +154,11 @@ async def async_setup_sea_entry(hass: HomeAssistant, entry: SeaConfigEntry) -> b
     entry.async_create_background_task(
         hass, coordinator.async_listen(), "habitron_sea_listen"
     )
-    return True
 
 
-async def async_unload_sea_entry(hass: HomeAssistant, entry: SeaConfigEntry) -> bool:
+async def async_unload_sea_entry(hass: HomeAssistant, entry: SeaConfigEntry) -> None:
     """Unload the SEA add-on entry."""
-    return await hass.config_entries.async_unload_platforms(entry, SEA_PLATFORMS)
+    await hass.config_entries.async_unload_platforms_or_raise(entry, SEA_PLATFORMS)
 
 
 @dataclass(frozen=True, kw_only=True)

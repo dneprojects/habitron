@@ -4,8 +4,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from habitron_client import (
     Diagnostic,
+    HabitronAuthError,
+    HabitronBusError,
     HabitronConnectionError,
     HabitronError,
+    HabitronProtocolError,
     HabitronTimeoutError,
     Module,
     Router,
@@ -13,13 +16,15 @@ from habitron_client import (
 )
 import pytest
 
-from custom_components.habitron.const import SCAN_INTERVAL
+from custom_components.habitron.const import DOMAIN, SCAN_INTERVAL
 from custom_components.habitron.coordinator import (
     FW_POLL_INTERVAL,
     HbtnCoordinator,
     HbtnFirmwareCoordinator,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import MOCK_HOST
@@ -70,17 +75,6 @@ async def test_host_state_travels_in_the_coordinator_data(hass: HomeAssistant) -
         stale = await coord._async_update_data()
     assert stale.host_readings_ok is False
     assert stale != healthy, "same data despite a failed host poll: no fanout"
-
-
-async def test_coordinator_timeout_raises_update_failed(
-    hass: HomeAssistant,
-) -> None:
-    """A timeout in ``async_system_update`` is wrapped in ``UpdateFailed``."""
-    coord = _make_coord(hass)
-    coord.async_system_update.side_effect = TimeoutError("hub silent")
-    with pytest.raises(UpdateFailed) as exc_info:
-        await coord._async_update_data()
-    assert exc_info.value.translation_key == "update_timeout"
 
 
 async def test_coordinator_change_detection(hass: HomeAssistant) -> None:
@@ -145,38 +139,107 @@ async def test_host_readings_reach_the_hub_members(hass: HomeAssistant) -> None:
     assert coord.host_readings_ok is True
 
 
-async def test_coordinator_network_error_raises_update_failed(
+@pytest.mark.parametrize(
+    ("side_effect", "expected_key", "placeholders"),
+    [
+        (TimeoutError("hub silent"), "update_timeout", None),
+        (HabitronTimeoutError("no response"), "update_timeout", None),
+        (OSError("dns down"), "update_network_error", {"error": "dns down"}),
+        (
+            HabitronConnectionError("bus down"),
+            "update_network_error",
+            {"error": "bus down"},
+        ),
+        # The hub answered, but the answer was unusable.
+        (
+            HabitronProtocolError("bad marker"),
+            "update_protocol_error",
+            {"error": "bad marker"},
+        ),
+        (
+            HabitronBusError("router error"),
+            "update_protocol_error",
+            {"error": "router error"},
+        ),
+    ],
+)
+async def test_update_translates_poll_failures(
     hass: HomeAssistant,
+    side_effect: Exception,
+    expected_key: str,
+    placeholders: dict[str, str] | None,
 ) -> None:
-    """An OSError in ``async_system_update`` is wrapped in ``UpdateFailed``."""
+    """A failed poll raises ``UpdateFailed`` with a translated reason and its cause."""
     coord = _make_coord(hass)
-    coord.async_system_update.side_effect = OSError("dns down")
+    coord.async_system_update.side_effect = side_effect
     with pytest.raises(UpdateFailed) as exc_info:
         await coord._async_update_data()
-    assert exc_info.value.translation_key == "update_network_error"
-    assert exc_info.value.translation_placeholders == {"error": "dns down"}
+    assert exc_info.value.translation_key == expected_key
+    assert exc_info.value.translation_placeholders == placeholders
 
 
-async def test_coordinator_library_timeout_raises_update_failed(
-    hass: HomeAssistant,
+async def test_router_system_error_raises_and_clears_a_repair_issue(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
-    """A HabitronTimeoutError from the client maps to ``update_timeout``."""
+    """An active fault is an ERROR issue naming the hub; a healthy poll clears it."""
     coord = _make_coord(hass)
-    coord.async_system_update.side_effect = HabitronTimeoutError("no response")
-    with pytest.raises(UpdateFailed) as exc_info:
-        await coord._async_update_data()
-    assert exc_info.value.translation_key == "update_timeout"
+    coord.entry.title = "Living room hub"
+    coord.router = Router(uid="rt_1", sys_ok=False)
+
+    data = await coord._async_update_data()
+    issue = issue_registry.async_get_issue(DOMAIN, "router_system_error_rt_1")
+    assert data.sys_ok is False
+    assert issue is not None
+    assert issue.severity is ir.IssueSeverity.ERROR
+    assert issue.translation_placeholders == {"name": "Living room hub"}
+
+    coord.router.sys_ok = True
+    assert (await coord._async_update_data()).sys_ok is True
+    assert issue_registry.async_get_issue(DOMAIN, "router_system_error_rt_1") is None
 
 
-async def test_coordinator_library_error_raises_update_failed(
-    hass: HomeAssistant,
+async def test_router_issue_is_cleared_on_unload(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:
-    """Any other HabitronError maps to ``update_network_error``."""
+    """No later tick can clear the issue of a removed entry."""
     coord = _make_coord(hass)
-    coord.async_system_update.side_effect = HabitronConnectionError("bus down")
-    with pytest.raises(UpdateFailed) as exc_info:
-        await coord._async_update_data()
-    assert exc_info.value.translation_key == "update_network_error"
+    coord.router = Router(uid="rt_1", sys_ok=False)
+    await coord._async_update_data()
+    assert issue_registry.async_get_issue(DOMAIN, "router_system_error_rt_1")
+
+    coord.async_clear_router_issue()
+    assert issue_registry.async_get_issue(DOMAIN, "router_system_error_rt_1") is None
+
+
+@pytest.mark.parametrize(
+    ("side_effect", "expected_key", "placeholders"),
+    [
+        (TimeoutError("silent"), "connect_timeout", None),
+        (HabitronTimeoutError("silent"), "connect_timeout", None),
+        (ConnectionRefusedError("refused"), "connect_refused", {"error": "refused"}),
+        (OSError("dns down"), "connect_error", {"error": "dns down"}),
+        (HabitronConnectionError("glitch"), "connect_error", {"error": "glitch"}),
+        (HabitronAuthError("refused"), "pairing_refused", None),
+    ],
+)
+async def test_setup_translates_connection_errors(
+    hass: HomeAssistant,
+    side_effect: Exception,
+    expected_key: str,
+    placeholders: dict[str, str] | None,
+) -> None:
+    """A connect or build failure becomes a translated ``ConfigEntryNotReady``."""
+    coord = _make_coord(hass)
+    with (
+        patch.object(
+            HbtnCoordinator, "async_setup", new=AsyncMock(side_effect=side_effect)
+        ),
+        patch("custom_components.habitron.coordinator.async_report_refused"),
+        pytest.raises(ConfigEntryNotReady) as exc_info,
+    ):
+        await coord._async_setup()
+    assert exc_info.value.translation_key == expected_key
+    assert exc_info.value.translation_placeholders == placeholders
 
 
 # ---------- HbtnFirmwareCoordinator ----------

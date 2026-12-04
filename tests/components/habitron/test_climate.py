@@ -50,8 +50,8 @@ def test_climate_unique_id_and_readings() -> None:
     """The climate entity exposes a unique id and reads temp/target/humidity."""
     entity = HbtnClimate(_module(room=19.0, target=23.0), _coord(), 0)
     assert entity.unique_id == "MOD-1_climate"
-    assert entity.current_temperature == 19.0
-    assert entity.target_temperature == 23.0
+    assert entity.native_current_temperature == 19.0
+    assert entity.native_target_temperature == 23.0
     assert entity.current_humidity == 45
 
 

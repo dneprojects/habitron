@@ -11,6 +11,10 @@ requires-python = ">=3.14"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Let Home Assistant install its httpx alias before respx is imported.
+addopts = "-p no:respx"
+pythonpath = ["."]
 testpaths = ["tests"]
 norecursedirs = [".git", "custom_components/habitron/data"]
 log_format = "%(asctime)s.%(msecs)03d %(levelname)-8s %(threadName)s %(name)s:%(filename)s:%(lineno)s %(message)s"
@@ -19,6 +23,8 @@ filterwarnings = [
     "error::DeprecationWarning:homeassistant.*",
     "error::PendingDeprecationWarning:homeassistant.*",
     "ignore::pytest.PytestUnraisableExceptionWarning",
+    # Home Assistant core ignores this one too.
+    "ignore:Inheritance class HomeAssistantApplication from web.Application is discouraged:DeprecationWarning",
 ]
 
 [tool.coverage.run]
@@ -40,7 +46,7 @@ exclude_lines = [
 # core's pyproject.toml; only the per-file-ignores paths are adapted to
 # the HACS layout (custom_components/habitron instead of
 # homeassistant/components/<domain>).
-required-version = ">=0.16.5"  # keep in lockstep with HA core
+required-version = ">=0.17.3"  # keep in lockstep with HA core
 line-length = 88
 target-version = "py314"
 # ``*.md``: ruff 0.16 formats Python blocks inside Markdown. Core scopes its

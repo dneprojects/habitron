@@ -9,9 +9,7 @@ from homeassistant.components.assist_pipeline import PipelineEventType
 
 # AssistSatelliteState is only exposed on the .entity module, mirroring the
 # integration source's own import.
-from homeassistant.components.assist_satellite.entity import (  # pylint: disable=home-assistant-component-root-import
-    AssistSatelliteState,
-)
+from homeassistant.components.assist_satellite.entity import AssistSatelliteState  # pylint: disable=home-assistant-component-root-import
 from homeassistant.core import HomeAssistant
 
 

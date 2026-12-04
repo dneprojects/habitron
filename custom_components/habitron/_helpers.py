@@ -108,7 +108,7 @@ def hbtn_device_info(uid: str) -> DeviceInfo:
     All Habitron entities live underneath the module identified by
     ``(DOMAIN, uid)`` in the HA device registry.
     """
-    return {"identifiers": {(DOMAIN, uid)}}
+    return DeviceInfo(identifiers={(DOMAIN, uid)})
 
 
 class HabitronEntity(CoordinatorEntity["HbtnCoordinator"]):

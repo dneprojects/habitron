@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from habitron_client.sea import SeaCommandError, SeaError
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.habitron import async_remove_config_entry_device
@@ -265,7 +265,9 @@ async def test_entities(
     snapshot: SnapshotAssertion,
 ) -> None:
     """The entry creates the device SEA with the entities of the contract."""
-    device = device_registry.async_get_device({(DOMAIN, "sea")})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "sea"), sea_entry.entry_id
+    )
     assert device == snapshot(name="device")
     entities = er.async_entries_for_config_entry(entity_registry, sea_entry.entry_id)
     assert len(entities) == 40
@@ -349,7 +351,9 @@ async def test_lost_connection_and_reconnect(
 
     await asyncio.wait_for(sea.connected.wait(), 10)
     await _until(lambda: _state(hass, PV) == "13.0")
-    device = device_registry.async_get_device({(DOMAIN, "sea")})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "sea"), sea_entry.entry_id
+    )
     assert device.sw_version == "0.17.0"
 
 
@@ -428,7 +432,9 @@ async def test_diagnostics_hide_the_token(
 ) -> None:
     """Diagnostics show the SEA state without the token."""
     entry_diag = await async_get_config_entry_diagnostics(hass, sea_entry)
-    device = device_registry.async_get_device({(DOMAIN, "sea")})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "sea"), sea_entry.entry_id
+    )
     device_diag = await async_get_device_diagnostics(hass, sea_entry, device)
 
     assert entry_diag == device_diag
@@ -442,7 +448,9 @@ async def test_the_sea_device_cannot_be_removed(
     hass: HomeAssistant, sea_entry: MockConfigEntry, device_registry: dr.DeviceRegistry
 ) -> None:
     """The SEA entry keeps its device."""
-    device = device_registry.async_get_device({(DOMAIN, "sea")})
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, "sea"), sea_entry.entry_id
+    )
     assert not await async_remove_config_entry_device(hass, sea_entry, device)
 
 

@@ -6,11 +6,12 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 from habitron_client import HabitronClient, Router, SmartHub
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.syrupy import HomeAssistantSnapshotExtension
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.syrupy import HomeAssistantSnapshotExtension
 from syrupy.assertion import SnapshotAssertion
 
 from custom_components.habitron.const import DOMAIN
+from custom_components.habitron.coordinator import HbtnData
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
@@ -60,6 +61,12 @@ def fake_gethostbyname(host: str) -> str:
 def snapshot(snapshot: SnapshotAssertion) -> SnapshotAssertion:
     """Use the HA extension whatever order the plugins load in."""
     return snapshot.use_extension(HomeAssistantSnapshotExtension)
+
+
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """Give each test a writable config dir; the repo has no testing_config."""
+    return hass_tmp_config_dir
 
 
 @pytest.fixture(autouse=True)
@@ -159,6 +166,8 @@ def mock_coordinator_setup() -> Generator[MagicMock]:
     """
 
     async def _async_setup(self) -> None:
+        self._client = AsyncMock()
+        self._client.handle_firmware.return_value = (b"", 0)
         self.hub = SmartHub(
             uid=MOCK_UID,
             lan_mac=MOCK_MAC,
@@ -206,11 +215,10 @@ def mock_ws_provider() -> Generator[MagicMock]:
 
 @pytest.fixture
 def mock_coordinator_refresh() -> Generator[AsyncMock]:
-    """Skip the first refresh so coordinator setup completes without a hub."""
+    """Skip the bus poll; the first refresh still builds the model."""
     with patch(
-        "homeassistant.helpers.update_coordinator."
-        "DataUpdateCoordinator.async_config_entry_first_refresh",
-        new=AsyncMock(),
+        "custom_components.habitron.coordinator.HbtnCoordinator._async_update_data",
+        new=AsyncMock(return_value=HbtnData(crc=0, host_readings_ok=True, sys_ok=True)),
     ) as mock:
         yield mock
 

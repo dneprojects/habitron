@@ -20,7 +20,7 @@ between raising the issue and opening the flow is handled correctly.
 """
 
 from habitron_client import Module, Router, SmartController, decode_module_faults
-import voluptuous as vol
+import probatio
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.config_entries import ConfigEntryState
@@ -194,7 +194,7 @@ class ModuleFaultRepairFlow(RepairsFlow):
             return await self.async_step_ignore()
         return self.async_show_form(
             step_id="room_controller_unreachable",
-            data_schema=vol.Schema({}),
+            data_schema=probatio.Schema({}),
             description_placeholders={
                 "module": module.name,
                 "faults": _format_faults(module.health.value),

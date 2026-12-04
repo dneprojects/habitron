@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from habitron_client import HabitronAuthError, HabitronConnectionError
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron import pairing
 from custom_components.habitron.config_flow import (

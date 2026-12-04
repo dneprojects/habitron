@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from aiohttp import web
 from habitron_client import Module, Router
 import pytest
-from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.habitron.coordinator import HbtnCoordinator
 from custom_components.habitron.update import (

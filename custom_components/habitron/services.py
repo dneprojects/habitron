@@ -4,7 +4,7 @@ from collections.abc import Callable, Coroutine
 import logging
 from typing import TYPE_CHECKING, Any
 
-import voluptuous as vol
+import probatio
 
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import HomeAssistant, ServiceCall, callback
@@ -44,41 +44,43 @@ SERVICE_SC_SYSTEM_COMMAND = "sc_system_command"
 # Hub-acting services pick the hub via a Habitron device. The device is
 # optional: with a single configured hub it is inferred, so existing single-hub
 # automations keep working without a target.
-_HUB_TARGET_SCHEMA = vol.Schema({vol.Optional(ATTR_DEVICE_ID): str})
-_MOD_RESTART_SCHEMA = vol.Schema(
+_HUB_TARGET_SCHEMA = probatio.Schema({probatio.Optional(ATTR_DEVICE_ID): str})
+_MOD_RESTART_SCHEMA = probatio.Schema(
     {
-        vol.Optional(ATTR_DEVICE_ID): str,
+        probatio.Optional(ATTR_DEVICE_ID): str,
         # Module addresses are 1..64; reject anything outside (e.g. 65) instead
         # of forwarding an invalid bus address.
-        vol.Optional(RESTART_KEY_NMBR, default=1): vol.All(
-            int, vol.Range(min=1, max=64)
+        probatio.Optional(RESTART_KEY_NMBR, default=1): probatio.All(
+            int, probatio.Range(min=1, max=64)
         ),
     }
 )
-_MOD_FILE_SCHEMA = vol.Schema(
+_MOD_FILE_SCHEMA = probatio.Schema(
     {
-        vol.Optional(ATTR_DEVICE_ID): str,
-        vol.Required(FILE_MOD_NMBR, default=1): vol.All(int, vol.Range(min=1, max=64)),
+        probatio.Optional(ATTR_DEVICE_ID): str,
+        probatio.Required(FILE_MOD_NMBR, default=1): probatio.All(
+            int, probatio.Range(min=1, max=64)
+        ),
     }
 )
-_UPDATE_ENTITY_SCHEMA = vol.Schema(
+_UPDATE_ENTITY_SCHEMA = probatio.Schema(
     {
-        vol.Required(HUB_UID): str,
-        vol.Required(ROUTER_NMBR, default=1): int,
-        vol.Required(MOD_NMBR): int,
-        vol.Required(EVNT_TYPE): int,
-        vol.Required(EVNT_ARG1): int,
-        vol.Required(EVNT_ARG2): int,
-        vol.Optional(EVNT_ARG3): int,
-        vol.Optional(EVNT_ARG4): int,
-        vol.Optional(EVNT_ARG5): int,
+        probatio.Required(HUB_UID): str,
+        probatio.Required(ROUTER_NMBR, default=1): int,
+        probatio.Required(MOD_NMBR): int,
+        probatio.Required(EVNT_TYPE): int,
+        probatio.Required(EVNT_ARG1): int,
+        probatio.Required(EVNT_ARG2): int,
+        probatio.Optional(EVNT_ARG3): int,
+        probatio.Optional(EVNT_ARG4): int,
+        probatio.Optional(EVNT_ARG5): int,
     }
 )
-_SC_SYSTEM_COMMAND_SCHEMA = vol.Schema(
+_SC_SYSTEM_COMMAND_SCHEMA = probatio.Schema(
     {
-        vol.Required("target_device"): vol.Any(str, list),
-        vol.Optional("command", default="restart"): str,
-        vol.Optional("new_ip"): str,
+        probatio.Required("target_device"): probatio.Any(str, list),
+        probatio.Optional("command", default="restart"): str,
+        probatio.Optional("new_ip"): str,
     }
 )
 
@@ -235,7 +237,7 @@ async def _async_sc_system_command(call: ServiceCall) -> None:
 
 _ServiceHandler = Callable[[ServiceCall], Coroutine[Any, Any, None]]
 
-_SERVICE_REGISTRY: tuple[tuple[str, _ServiceHandler, vol.Schema], ...] = (
+_SERVICE_REGISTRY: tuple[tuple[str, _ServiceHandler, probatio.Schema], ...] = (
     (SERVICE_HUB_RESTART, _async_restart_hub, _HUB_TARGET_SCHEMA),
     (SERVICE_HUB_REBOOT, _async_reboot_hub, _HUB_TARGET_SCHEMA),
     (SERVICE_MOD_RESTART, _async_restart_module, _MOD_RESTART_SCHEMA),

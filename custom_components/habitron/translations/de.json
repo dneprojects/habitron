@@ -637,6 +637,9 @@
     "update_no_webrtc_provider": {
       "message": "WebRTC-Provider nicht verfügbar; Update kann nicht durchgeführt werden."
     },
+    "update_protocol_error": {
+      "message": "SmartHub hat eine unbrauchbare Antwort gesendet: {error}"
+    },
     "update_timeout": {
       "message": "Zeitüberschreitung beim Abrufen des SmartHub-Status."
     },
@@ -675,8 +678,8 @@
   },
   "issues": {
     "router_system_error": {
-      "title": "Router-Systemfehler",
-      "description": "Der Habitron-Router hat einen Fehler festgestellt, z. B. einen Kommunikationsfehler mit einem Modul."
+      "title": "Router-Systemfehler auf {name}",
+      "description": "Der Router auf {name} meldet einen Systemfehler, seine Module sind daher nicht erreichbar.\n\n1. Prüfen Sie, ob der Router mit Strom versorgt ist und seine Status-LED keinen Fehler anzeigt.\n2. Prüfen Sie, ob die Busverkabelung zu den Modulen angeschlossen und unbeschädigt ist.\n3. Prüfen Sie, ob der Busabschluss gesetzt ist.\n\nDie Meldung verschwindet von selbst wenige Minuten, nachdem der Router wieder einen fehlerfreien Zustand meldet. Andernfalls starten Sie den Router neu."
     },
     "module_fault": {
       "title": "Habitron-Modul {module} meldet einen Fehler",

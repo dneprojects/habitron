@@ -18,7 +18,7 @@ from habitron_client import (
     test_connection,
 )
 from habitron_client.sea import SeaClient, SeaError
-import voluptuous as vol
+import probatio
 
 from homeassistant import config_entries, exceptions
 from homeassistant.components import network
@@ -656,10 +656,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_HOST, default=default_host): str,
-                    vol.Optional(KEY_TOKEN, default=""): str,
+                    probatio.Required(CONF_HOST, default=default_host): str,
+                    probatio.Optional(KEY_TOKEN, default=""): str,
                 }
             ),
             errors=errors,
@@ -697,10 +697,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_HOST, default=existing.data.get(CONF_HOST)): str,
-                    vol.Optional(
+                    probatio.Required(
+                        CONF_HOST, default=existing.data.get(CONF_HOST)
+                    ): str,
+                    probatio.Optional(
                         KEY_TOKEN, default=existing.data.get(KEY_TOKEN, "")
                     ): str,
                 }
@@ -723,29 +725,32 @@ class MyOptionsFlowHandler(config_entries.OptionsFlow):
                 await validate_input(
                     self.hass, user_input, entry_secret(self.config_entry)
                 )
-
-                # Update Config Entry Data (Host/IP); the pairing stays.
-                # Note: Host change in OptionsFlow needs reload normally
+            except CannotConnect:
+                errors["base"] = "cannot_connect"
+            except HostNotFound:
+                errors["base"] = "host_not_found"
+            except Exception:  # pylint: disable=broad-except
+                _LOGGER.exception("Options flow error")
+                errors["base"] = "unknown"
+            else:
+                # The host lives in the entry data; the pairing stays. The
+                # update listener reloads, and unchanged options add no second one.
                 self.hass.config_entries.async_update_entry(
                     self.config_entry,
                     data={**self.config_entry.data, **user_input},
                 )
-                await self.hass.config_entries.async_reload(self.config_entry.entry_id)
-                return self.async_create_entry(title="", data={})
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except Exception:  # pylint: disable=broad-except
-                _LOGGER.exception("Options flow error")
-                errors["base"] = "unknown"
+                return self.async_create_entry(data=dict(self.config_entry.options))
 
         current_config = self.config_entry.data
 
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_HOST, default=current_config.get(CONF_HOST)): str,
-                    vol.Optional(
+                    probatio.Required(
+                        CONF_HOST, default=current_config.get(CONF_HOST)
+                    ): str,
+                    probatio.Optional(
                         KEY_TOKEN, default=current_config.get(KEY_TOKEN, "")
                     ): str,
                 }

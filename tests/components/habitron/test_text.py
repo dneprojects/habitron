@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from habitron_client import HbtnCommand, Module, Router
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron.const import DOMAIN
 from custom_components.habitron.text import HbtnDisplayText, async_setup_entry

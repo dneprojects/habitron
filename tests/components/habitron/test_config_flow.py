@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from habitron_client import HabitronConnectionError, HabitronError, HabitronTimeoutError
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron.config_flow import (
     DISCOVERY_MESSAGE,
@@ -437,17 +437,24 @@ async def test_options_flow(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
 
+    options = dict(mock_config_entry.options)
     new_input = {
-        CONF_HOST: MOCK_HOST,
+        CONF_HOST: "192.168.1.77",
         "websock_token": "test-token-not-real",
     }
-    with patch.object(hass.config_entries, "async_reload", return_value=True):
+    with patch.object(
+        hass.config_entries, "async_reload", return_value=True
+    ) as mock_reload:
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], user_input=new_input
         )
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert mock_config_entry.data[CONF_HOST] == "192.168.1.77"
+    assert mock_config_entry.options == options
+    # Only the update listener reloads.
+    mock_reload.assert_called_once_with(mock_config_entry.entry_id)
 
 
 # ---------- unit tests for the helper layer ----------
@@ -1092,38 +1099,40 @@ async def test_options_flow_surfaces_cannot_connect(
     assert result["errors"] == {"base": "cannot_connect"}
 
 
-async def test_options_flow_surfaces_unknown_exception(
+@pytest.mark.parametrize(
+    ("side_effect", "error"),
+    [
+        pytest.param(HostNotFound(), "host_not_found", id="host-not-found"),
+        pytest.param(ValueError("boom"), "unknown", id="unexpected"),
+    ],
+)
+async def test_options_flow_maps_validation_errors(
     hass: HomeAssistant,
     setup_homeassistant: None,
     mock_config_entry: MockConfigEntry,
     mock_habitron_client: MagicMock,
     mock_coordinator_setup: None,
     mock_ws_provider: MagicMock,
-    mock_coordinator_refresh,
+    mock_coordinator_refresh: AsyncMock,
+    side_effect: Exception,
+    error: str,
 ) -> None:
-    """An unexpected error in the options flow surfaces as ``unknown``."""
+    """Validation errors in the options flow surface as form errors."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
 
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
-
     with patch(
         "custom_components.habitron.config_flow.validate_input",
-        side_effect=ValueError("boom"),
+        side_effect=side_effect,
     ):
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
-            user_input={
-                CONF_HOST: MOCK_HOST,
-                "websock_token": "",
-            },
+            user_input={CONF_HOST: MOCK_HOST, "websock_token": ""},
         )
     assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "unknown"}
-
-
-# ---------- user step pre-fill from UDP discovery ----------
+    assert result["errors"] == {"base": error}
 
 
 async def test_user_step_prefills_host_from_udp_discovery(

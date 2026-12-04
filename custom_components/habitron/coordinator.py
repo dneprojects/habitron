@@ -15,6 +15,7 @@ from habitron_client import (
     Diagnostic,
     HabitronAuthError,
     HabitronClient,
+    HabitronConnectionError,
     HabitronError,
     HabitronTimeoutError,
     Module,
@@ -28,6 +29,7 @@ from habitron_client import (
     async_refresh_hub,
     async_refresh_system,
     get_host_ip,
+    normalise_mac,
 )
 
 from homeassistant.components import network
@@ -35,8 +37,9 @@ from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.loader import async_get_integration
 from homeassistant.util import slugify
@@ -131,6 +134,7 @@ class HbtnData:
 
     crc: int
     host_readings_ok: bool
+    sys_ok: bool
 
 
 class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
@@ -187,7 +191,6 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         # What the hub does say about itself. Only used to recognise its pushed
         # events, which it stamps with an address of its own choosing.
         self.reported_ip: str = ""
-        self._mac: str = ""
         self.is_addon: bool = True  # settled by the hub's own info
         # The hub refused the commands: wrong or missing pairing secret.
         self.auth_refused: bool = False
@@ -374,8 +377,8 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             self._hbtn_version = str(integration.version)
         # 1. Open the client connection and fetch hub info (mac/version/host).
         await self._async_connect()
-        await self._async_read_hub_info()
         self.hub = await async_build_hub(self.client)
+        await self._async_read_hub_info()
         self._resolve_uid()
         async_check_hub_pairing(
             self.hass, self.entry, self.is_addon, self.hub_pairs, self.smhub_version
@@ -391,7 +394,11 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         dr.async_get(self.hass).async_get_or_create(
             config_entry_id=self.entry.entry_id,
             configuration_url=self._conf_url("/hub"),
-            connections={(dr.CONNECTION_NETWORK_MAC, self._mac)},
+            connections=(
+                {(dr.CONNECTION_NETWORK_MAC, self.hub.lan_mac)}
+                if self.hub.lan_mac
+                else set()
+            ),
             identifiers={(DOMAIN, self.uid)},
             manufacturer=MANUFACTURER,
             suggested_area="House",
@@ -572,6 +579,35 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         else:
             async_clear_refused(self.hass, self.entry)
 
+    async def _async_setup(self) -> None:
+        """Connect to the hub and build the model, translating failures."""
+        try:
+            await self.async_setup()
+        except (TimeoutError, HabitronTimeoutError) as err:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="connect_timeout",
+            ) from err
+        except ConnectionRefusedError as err:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="connect_refused",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        except HabitronAuthError as err:
+            # Retried: a new secret by discovery reloads the entry anyway.
+            async_report_refused(self.hass, self.entry)
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="pairing_refused",
+            ) from err
+        except (OSError, ConnectionError, HabitronError) as err:
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="connect_error",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
     async def _async_update_data(self) -> HbtnData:
         """Fetch the current Habitron status.
 
@@ -596,53 +632,75 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
                 translation_domain=DOMAIN,
                 translation_key="pairing_refused",
             ) from err
-        except (OSError, ConnectionError, HabitronError) as err:
+        except (OSError, ConnectionError, HabitronConnectionError) as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="update_network_error",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        except HabitronError as err:
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="update_protocol_error",
                 translation_placeholders={"error": str(err)},
             ) from err
         self.async_set_auth_refused(False)
         # Outside the try: the host readings swallow their own errors, so a
         # hub-diag hiccup must not mark every entity unavailable.
         await self.update()
-        return HbtnData(crc=crc, host_readings_ok=self.host_readings_ok)
+        self._update_router_issue()
+        return HbtnData(
+            crc=crc,
+            host_readings_ok=self.host_readings_ok,
+            sys_ok=self.router.sys_ok,
+        )
+
+    @callback
+    def async_clear_router_issue(self) -> None:
+        """Delete this entry's router repair issue."""
+        ir.async_delete_issue(
+            self.hass, DOMAIN, f"router_system_error_{self.router.uid}"
+        )
+
+    def _update_router_issue(self) -> None:
+        """Raise or clear the repair issue for a router system error."""
+        issue_id = f"router_system_error_{self.router.uid}"
+        if self.router.sys_ok:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        else:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="router_system_error",
+                translation_placeholders={"name": self.smhub_name},
+            )
 
     async def _async_read_hub_info(self) -> None:
-        """Read what the hub reports about itself.
+        """Read what the connection needs and the hub model does not carry.
 
-        Kept apart from the library's ``async_build_hub``: these are the fields
-        the *connection* needs -- the address the event server stamps its
-        pushes with, the MAC the network handshake scrambles a token against,
-        and whether the hub is the add-on variant.
+        The address the event server stamps its pushes with, whether the hub
+        is the add-on variant, and whether it pairs. ``SmartHub.is_addon``
+        cannot stand in for the software type: an add-on hub whose Supervisor
+        request failed reports no slug, and a token scrambled for a
+        standalone hub is destroyed by the add-on.
         """
-        try:
-            info = await self.client.get_smhub_info()
-            network_info = info["hardware"]["network"]
-            self.reported_ip = network_info["ip"]
-            self._mac = network_info["lan mac"]
-            software = cast("dict[str, Any]", info["software"])
-            # Whether the *hub* runs as an add-on is the hub's own property, so
-            # it has to come from its info ("Smart Hub App" vs "Smart Hub").
-            # Reading SUPERVISOR_TOKEN here asked the wrong machine: it is set
-            # in every supervised Home Assistant, so a standalone hub talking
-            # to an HA OS instance was taken for an add-on. The token was then
-            # sent unscrambled while the hub descrambled it, which destroyed it.
-            self.is_addon = "App" in str(software.get("type", ""))
-            self.hub_pairs = software.get("pairing") is True
-        except HabitronTimeoutError as exc:
-            _LOGGER.error("Timeout connecting to SmartHub at %s", self._host)
-            raise HabitronTimeoutError(f"Hub at {self._host} not responding") from exc
-        except Exception as exc:
-            _LOGGER.error("Error during SmartHub info fetch: %s", exc)
-            raise
+        info = await self.client.get_smhub_info()
+        self.reported_ip = str(
+            info.get("hardware", {}).get("network", {}).get("ip", "")
+        )
+        software = cast("dict[str, Any]", info.get("software", {}))
+        self.is_addon = "App" in str(software.get("type", ""))
+        self.hub_pairs = software.get("pairing") is True
 
     async def send_network_info(self, tok: str) -> None:
         """Tell the hub how to reach Home Assistant."""
         await self.client.send_network_info(
             self._network_ip,
             tok.encode("utf-8"),
-            bytes.fromhex(self._mac.replace(":", "").replace("-", "")),
+            bytes.fromhex(normalise_mac(self.hub.lan_mac) or ""),
             is_addon=self.is_addon,
             version=self._hbtn_version,
         )

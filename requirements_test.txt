@@ -7,29 +7,22 @@
 
 # Pytest framework + HA test harness for custom components.
 #
-# ``pytest-homeassistant-custom-component`` is pinned exactly: it pins HA core
-# in turn (0.13.357 -> homeassistant==2026.8.3), so leaving it open let CI walk
-# onto a newer HA -- including pre-releases -- while the transitive pins below
-# stayed on the old one. That drift broke CI twice in a row with failures that
-# were not reproducible locally: a mypy error from a widened registry return
-# type, and a missing ``gazetteer_matcher`` that only 2026.9 pulls in. Bump
-# this deliberately, and re-derive the versions below from the new HA's
-# component manifests in the same commit.
-pytest>=8.0
+# ``pytest-homeassistant`` is Home Assistant's own test package and pins HA
+# core exactly (2026.11.3 -> homeassistant==2026.11.3). It replaces
+# ``pytest-homeassistant-custom-component``, which has no release for 2026.11;
+# never install both. Bump it deliberately, together with the minimum version
+# in hacs.json, and re-derive the versions below from the new HA's component
+# manifests in the same commit. syrupy and pytest come pinned with it.
 pytest-asyncio>=0.23
 pytest-cov>=5.0
-pytest-homeassistant-custom-component==0.13.357
-
-# Snapshot testing (used by HA-style integration tests). Pinned like
-# pytest-homeassistant-custom-component: syrupy 7 names snapshots differently.
-syrupy==5.5.3
+pytest-homeassistant==2026.11.3
 
 # Runtime dependencies that the integration imports at module level.
 # Mocking covers most external behavior, but the import statements
 # still resolve, so the packages need to be present.
 habitron_client>=2.6.0
 
-# HA-core transitive dependencies. ``pytest-homeassistant-custom-component``
+# HA-core transitive dependencies. ``pytest-homeassistant``
 # pulls in HA core itself but not the requirements declared by HA core's
 # individual components. The integration touches several HA components at
 # import time and their module-level imports fail without these wheels:
@@ -38,6 +31,7 @@ habitron_client>=2.6.0
 #   homeassistant.components.tts           -> mutagen
 #   homeassistant.components.ffmpeg        -> ha-ffmpeg
 #   homeassistant.components.conversation  -> hassil + home-assistant-intents
+#                                             + gazetteer-matcher
 #                                             (pulled via assist_pipeline)
 #
 # Versions are taken verbatim from the component manifests of the HA version
@@ -48,8 +42,9 @@ habitron_client>=2.6.0
 PyTurboJPEG==1.8.3
 mutagen==1.48.1
 ha-ffmpeg==3.2.2
-hassil==3.11.0
-home-assistant-intents==2026.7.30
+hassil==3.12.1
+home-assistant-intents==2026.10.27
+gazetteer-matcher==1.1.0
 pymicro-vad==1.0.1
 pyspeex-noise==1.0.2
 
@@ -57,5 +52,5 @@ pyspeex-noise==1.0.2
 # pins (requirements_test_pre_commit.txt) so that "clean here" == "clean in
 # core": an unpinned ruff lets CI drift onto a release that enables rules
 # core does not run yet (PLR0917 did exactly that).
-ruff==0.16.5
+ruff==0.17.3
 mypy>=1.13

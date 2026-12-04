@@ -5,19 +5,16 @@ import logging
 import re
 from typing import Any, Final, cast
 
-from habitron_client import HabitronAuthError, HabitronError, HabitronTimeoutError
-
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA, SEA_ID
 from .coordinator import HabitronConfigEntry, HbtnCoordinator, hub_entries
 from .health import async_setup_module_health_issues
-from .pairing import async_clear_refused, async_remove_issues, async_report_refused
+from .pairing import async_clear_refused, async_remove_issues
 from .sea import SeaConfigEntry, async_setup_sea_entry, async_unload_sea_entry
 from .services import async_remove_services, async_setup_services
 from .system_health import system_health_info  # noqa: F401
@@ -57,7 +54,7 @@ PLATFORMS: list[Platform] = [
 ]
 
 
-async def async_migrate_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> bool:
+async def async_migrate_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
     """Migrate an old config entry.
 
     Version 1 stored the host under the integration-specific ``habitron_host``
@@ -75,88 +72,55 @@ async def async_migrate_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -
         # carried along.
         data.pop("update_interval", None)
         hass.config_entries.async_update_entry(entry, data=data, version=2)
-    return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
     """Set up Habitron from a config entry."""
     if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SEA:
-        return await async_setup_sea_entry(hass, cast(SeaConfigEntry, entry))
-    provider: HabitronWebRTCProvider | None = None
-    set_up = False
-    try:
-        coordinator = HbtnCoordinator(hass, entry)
-        # Before connecting, so a failed setup still releases the client.
-        entry.async_on_unload(coordinator.async_close)
-        await coordinator.async_setup()
-        # Central first refresh — done once here instead of per platform.
-        await coordinator.async_config_entry_first_refresh()
+        await async_setup_sea_entry(hass, cast(SeaConfigEntry, entry))
+        return
+    coordinator = HbtnCoordinator(hass, entry)
 
-        provider = HabitronWebRTCProvider(hass, coordinator.router)
-        coordinator.ws_provider = provider
-        provider.async_register_websocket_handlers()
+    # Before the first refresh, so a failed setup still cleans up.
+    entry.async_on_unload(coordinator.async_clear_router_issue)
+    entry.async_on_unload(coordinator.async_close)
 
-        entry.runtime_data = coordinator
-        entry.async_on_unload(entry.add_update_listener(update_listener))
+    await coordinator.async_config_entry_first_refresh()
+    async_clear_refused(hass, entry)
 
-        _async_cleanup_stale_devices(hass, entry, coordinator)
-        _async_cleanup_group0_mode_entities(hass, entry, coordinator)
+    provider = HabitronWebRTCProvider(hass, coordinator.router)
+    entry.async_on_unload(provider.async_close)
+    coordinator.ws_provider = provider
+    provider.async_register_websocket_handlers()
 
-        # Before the platforms register anything, so an entity comes up
-        # under its final id and no duplicate is ever created.
-        _async_migrate_unique_ids(
-            hass, entry, (*_UNIQUE_ID_RULES, _uid_scheme_rule(coordinator))
-        )
+    entry.runtime_data = coordinator
+    entry.async_on_unload(entry.add_update_listener(update_listener))
 
-        # Mirror per-module operate-mode faults (SYS_ERR) into repairs issues.
-        async_setup_module_health_issues(hass, entry, coordinator)
+    # Keep polling with all entities disabled, so the router repair issue can clear.
+    entry.async_on_unload(coordinator.async_add_listener(_async_keep_polling))
 
-        # Services live on the domain, not on the entry. The helper is
-        # idempotent so subsequent entries are a no-op.
-        async_setup_services(hass)
+    _async_cleanup_stale_devices(hass, entry, coordinator)
+    _async_cleanup_group0_mode_entities(hass, entry, coordinator)
 
-        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        set_up = True
+    # Before the platforms register anything, so an entity comes up
+    # under its final id and no duplicate is ever created.
+    _async_migrate_unique_ids(
+        hass, entry, (*_UNIQUE_ID_RULES, _uid_scheme_rule(coordinator))
+    )
 
-    except (TimeoutError, HabitronTimeoutError) as ex:
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="connect_timeout",
-        ) from ex
-    except ConnectionRefusedError as ex:
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="connect_refused",
-            translation_placeholders={"error": str(ex)},
-        ) from ex
-    except HabitronAuthError as ex:
-        # Retried: a new secret by discovery reloads the entry anyway.
-        async_report_refused(hass, entry)
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="pairing_refused",
-        ) from ex
-    except (OSError, ConnectionError, HabitronError) as ex:
-        # Any transient HbtnCoordinator problem at setup — a dropped connection or
-        # incomplete data while the hub is (re)booting (HabitronConnectionError
-        # / HabitronProtocolError), DNS/socket errors — must let HA retry the
-        # entry. Otherwise a brief hub outage at setup leaves the integration
-        # permanently down until a manual reload. Programming errors such as
-        # AttributeError/KeyError still propagate (they are not HabitronError)
-        # so they surface in the logs instead of being masked as a retry loop.
-        raise ConfigEntryNotReady(
-            translation_domain=DOMAIN,
-            translation_key="connect_error",
-            translation_placeholders={"error": str(ex)},
-        ) from ex
-    else:
-        async_clear_refused(hass, entry)
-        return True
-    finally:
-        # Unload never runs for a failed setup. A provider left behind would
-        # stay registered for the cameras next to the one of the retry.
-        if not set_up and provider is not None:
-            provider.async_close()
+    # Mirror per-module operate-mode faults (SYS_ERR) into repairs issues.
+    async_setup_module_health_issues(hass, entry, coordinator)
+
+    # Services live on the domain, not on the entry. The helper is
+    # idempotent so subsequent entries are a no-op.
+    async_setup_services(hass)
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+
+@callback
+def _async_keep_polling() -> None:
+    """Listen to the coordinator only so it keeps polling."""
 
 
 async def async_remove_config_entry_device(
@@ -178,17 +142,12 @@ async def async_remove_config_entry_device(
     )
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
     """Unload a config entry."""
     if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SEA:
-        return await async_unload_sea_entry(hass, cast(SeaConfigEntry, entry))
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-    if not unload_ok:
-        return False
-
-    coordinator = entry.runtime_data
-    if coordinator.ws_provider is not None:
-        coordinator.ws_provider.async_close()
+        await async_unload_sea_entry(hass, cast(SeaConfigEntry, entry))
+        return
+    await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
     # Services are registered globally on DOMAIN, not per entry. Only
     # tear them down once the last loaded hub is gone, otherwise a
@@ -196,8 +155,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: HabitronConfigEntry) ->
     # excludes the entry currently being unloaded.
     if not hub_entries(hass):
         async_remove_services(hass)
-
-    return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:

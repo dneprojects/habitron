@@ -5,7 +5,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 from habitron_client import Module, Router
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron.const import DOMAIN, KEY_PAIRING
 from custom_components.habitron.diagnostics import (

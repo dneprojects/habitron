@@ -3,9 +3,16 @@
 from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from habitron_client import Area, HabitronClient, HabitronError, Module, Router
+from habitron_client import (
+    Area,
+    HabitronClient,
+    HabitronError,
+    Module,
+    Router,
+    SmartHub,
+)
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron.const import DOMAIN
 from custom_components.habitron.coordinator import HbtnCoordinator, LoggingLevels
@@ -51,7 +58,6 @@ def coordinator_stub() -> HbtnCoordinator:
     coord = HbtnCoordinator(hass, config)
     coord._client = AsyncMock()
     coord.host = MOCK_HOST
-    coord._mac = "AA:BB:CC:DD:EE:FF"
     coord.is_addon = False
     return coord
 
@@ -435,6 +441,33 @@ async def test_setup_registers_router_serial_and_hub_platform(
     assert hub is not None and rt is not None
     assert (rt.serial_number, rt.hw_version) == ("HBT-1", None)
     assert (hub.model, hub.hw_version) == (entry.runtime_data.hub.platform, None)
+
+
+async def test_network_info_carries_the_lan_mac(
+    coordinator_stub: HbtnCoordinator,
+) -> None:
+    """The token is scrambled against the hub model's LAN MAC."""
+    coordinator_stub.hub = SmartHub(uid=MOCK_UID, lan_mac=MOCK_MAC)
+    await coordinator_stub.send_network_info("tok")
+
+    assert coordinator_stub.client.send_network_info.await_args.args[2] == (
+        bytes.fromhex(MOCK_UID)
+    )
+
+
+async def test_sparse_hub_info_does_not_raise(
+    coordinator_stub: HbtnCoordinator,
+) -> None:
+    """Fields the hub leaves out fall back instead of raising ``KeyError``."""
+    coordinator_stub.client.get_smhub_info = AsyncMock(return_value={})
+
+    await coordinator_stub._async_read_hub_info()
+
+    assert (
+        coordinator_stub.reported_ip,
+        coordinator_stub.is_addon,
+        coordinator_stub.hub_pairs,
+    ) == ("", False, False)
 
 
 async def test_integration_version_is_reported_to_the_hub(
