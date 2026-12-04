@@ -2,6 +2,7 @@
   "domain": "habitron",
   "name": "Habitron",
   "categories": ["hubs_protocols.building_automation"],
+  "after_dependencies": ["recorder"],
   "codeowners": ["@dneprojects"],
   "config_flow": true,
   "dependencies": [

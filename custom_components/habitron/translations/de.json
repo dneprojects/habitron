@@ -6,12 +6,16 @@
       "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
       "unknown": "[%key:common::config_flow::error::unknown%]",
       "sea_not_supported": "Der Smart Energy Agent wird von seinem Add-on eingerichtet.",
-      "invalid_discovery": "Die SmartHub-App hat unvollständige Kopplungsdaten gesendet."
+      "invalid_discovery": "Die SmartHub-App hat unvollständige Kopplungsdaten gesendet.",
+      "cannot_connect": "Keine Verbindung zum SmartHub",
+      "no_mac_address": "Der SmartHub hat keine MAC-Adresse gemeldet. Home Assistant braucht sie, um Hubs voneinander zu unterscheiden. Bitte aktualisieren Sie die SmartHub-Software.",
+      "unique_id_mismatch": "Unter dieser Adresse antwortet ein anderer SmartHub. Richten Sie diesen Hub als neuen Eintrag ein."
     },
     "error": {
       "cannot_connect": "Keine Verbindung zum SmartHub",
       "host_not_found": "Hostname nicht gefunden, evtl. IP eingeben",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "no_mac_address": "Der SmartHub hat keine MAC-Adresse gemeldet. Home Assistant braucht sie, um Hubs voneinander zu unterscheiden. Bitte aktualisieren Sie die SmartHub-Software."
     },
     "step": {
       "user": {
@@ -23,7 +27,7 @@
           "host": "DNS-Name oder IPv4-Adresse des SmartHub. \"local\" verwenden, wenn Home Assistant auf dem SmartCenter selbst läuft.",
           "websock_token": "Optionales Long-Lived-Access-Token, nur nötig, wenn SC Touch und Assist auf einer entfernten Home-Assistant-Instanz laufen."
         },
-        "title": "Einstellungen zur Kommunikation"
+        "title": "Kommunikation einrichten"
       },
       "reconfigure": {
         "data": {
@@ -48,23 +52,22 @@
   },
   "options": {
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]"
+      "unique_id_mismatch": "Unter dieser Adresse antwortet ein anderer SmartHub. Richten Sie diesen Hub als neuen Eintrag ein."
     },
     "error": {
       "cannot_connect": "Keine Verbindung zum SmartHub",
       "host_not_found": "Hostname nicht gefunden, evtl. IP eingeben",
-      "unknown": "[%key:common::config_flow::error::unknown%]"
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "no_mac_address": "Der SmartHub hat keine MAC-Adresse gemeldet. Home Assistant braucht sie, um Hubs voneinander zu unterscheiden. Bitte aktualisieren Sie die SmartHub-Software."
     },
     "step": {
       "init": {
         "data": {
           "host": "Host-Name oder IP des SmartHub",
-          "updates_enabled": "Zyklische Updates ausführen",
           "websock_token": "Token zur Websocket-Authentifizierung"
         },
         "data_description": {
           "host": "[%key:component::habitron::config::step::user::data_description::host%]",
-          "updates_enabled": "Aktiviert den periodischen Heartbeat, der den SmartHub abfragt und Entitäten verfügbar hält.",
           "websock_token": "[%key:component::habitron::config::step::user::data_description::websock_token%]"
         },
         "title": "Einstellungen zur Kommunikation"
@@ -180,7 +183,7 @@
         "name": "Windspitze"
       },
       "logic_state": {
-        "name": "Zähler"
+        "name": "Zähler {number}: {name}"
       },
       "time_out": {
         "name": "Timeout"
@@ -367,6 +370,27 @@
       },
       "next_pv_window_end": {
         "name": "Ende PV-Fenster"
+      },
+      "module_status": {
+        "name": "Status"
+      },
+      "power_temp": {
+        "name": "Leistungsteil-Temperatur"
+      },
+      "memory_usage": {
+        "name": "Speicherauslastung"
+      },
+      "disk_usage": {
+        "name": "Festplattenauslastung"
+      },
+      "cpu_load": {
+        "name": "CPU-Last"
+      },
+      "cpu_frequency": {
+        "name": "CPU-Frequenz"
+      },
+      "cpu_temperature": {
+        "name": "CPU-Temperatur"
       }
     },
     "switch": {
@@ -666,6 +690,12 @@
     },
     "pairing_refused": {
       "message": "Der SmartHub weist die Befehle ab: Kopplung fehlt oder ist veraltet."
+    },
+    "wrong_hub": {
+      "message": "Der Hub unter {host} meldet die MAC-Adresse {found}, dieser Eintrag gehört aber zum Hub mit der MAC-Adresse {expected}. Neuer Versuch, bis dieser Hub wieder erreichbar ist."
+    },
+    "duplicate_hub": {
+      "message": "Der Hub unter {host} ist bereits als {uid} eingerichtet. Entfernen Sie den doppelten Eintrag."
     }
   },
   "system_health": {
@@ -679,7 +709,7 @@
   "issues": {
     "router_system_error": {
       "title": "Router-Systemfehler auf {name}",
-      "description": "Der Router auf {name} meldet einen Systemfehler, seine Module sind daher nicht erreichbar.\n\n1. Prüfen Sie, ob der Router mit Strom versorgt ist und seine Status-LED keinen Fehler anzeigt.\n2. Prüfen Sie, ob die Busverkabelung zu den Modulen angeschlossen und unbeschädigt ist.\n3. Prüfen Sie, ob der Busabschluss gesetzt ist.\n\nDie Meldung verschwindet von selbst wenige Minuten, nachdem der Router wieder einen fehlerfreien Zustand meldet. Andernfalls starten Sie den Router neu."
+      "description": "Der Router auf {name} meldet einen Systemfehler, seine Module sind daher nicht erreichbar.\n\n1. Prüfen Sie, ob der Router mit Strom versorgt ist und seine Status-LED keinen Fehler anzeigt.\n2. Prüfen Sie, ob die Busverkabelung zu den Modulen angeschlossen und unbeschädigt ist.\n\nDie Meldung verschwindet von selbst wenige Minuten, nachdem der Router wieder einen fehlerfreien Zustand meldet. Andernfalls starten Sie den Router neu."
     },
     "module_fault": {
       "title": "Habitron-Modul {module} meldet einen Fehler",

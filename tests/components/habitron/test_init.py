@@ -1,6 +1,7 @@
 """Setup / unload / migration tests for the Habitron integration."""
 
-from collections.abc import Awaitable, Callable
+import asyncio
+from collections.abc import Awaitable, Callable, Generator
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -11,6 +12,7 @@ from habitron_client import (
     HabitronTimeoutError,
     Router,
     SmartController,
+    SmartHub,
 )
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
@@ -24,18 +26,29 @@ from custom_components.habitron import (
     async_remove_config_entry_device,
 )
 from custom_components.habitron.const import DOMAIN, KEY_TOKEN, SCAN_INTERVAL
+from custom_components.habitron.coordinator import HbtnCoordinator
 from custom_components.habitron.services import SERVICE_HUB_RESTART
 from custom_components.habitron.ws_provider.provider import loaded_providers
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_SSDP, ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
 )
+from homeassistant.helpers.service_info.ssdp import ATTR_UPNP_UDN, SsdpServiceInfo
+from homeassistant.setup import async_setup_component
 
-from .const import MOCK_HOST, MOCK_UID
+from .const import (
+    MOCK_CONFIG_DATA as _DATA,
+    MOCK_HOST,
+    MOCK_MAC,
+    MOCK_NAME,
+    MOCK_UDN,
+    MOCK_UID,
+)
 
 
 async def test_setup_entry(
@@ -84,6 +97,69 @@ async def test_migrate_v1_entry_renames_the_host_key(
     assert entry.version == 2
     assert entry.data == {CONF_HOST: MOCK_HOST, KEY_TOKEN: "tok"}
     assert entry.state is ConfigEntryState.LOADED
+
+
+_SENSOR_UIDS = {
+    "MOD-1_ekey_identifier": True,
+    "MOD-1_ekey_finger": True,
+    "MOD-1_ekey_finger_name": False,
+    "MOD-1_module_status": True,
+    "rt_1_timeout_0": True,
+    "MOD-1_logic_2": True,
+    "MOD-1_temperature": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("components", "clears"),
+    [
+        pytest.param({"recorder"}, 1, id="recorder"),
+        pytest.param(set(), 0, id="no-recorder"),
+    ],
+)
+async def test_migration_clears_statistics_of_reshaped_sensors_once(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    setup_homeassistant: None,
+    mock_habitron_client: MagicMock,
+    mock_coordinator_setup: None,
+    mock_ws_provider: MagicMock,
+    mock_coordinator_refresh: AsyncMock,
+    components: set[str],
+    clears: int,
+) -> None:
+    """Sensors that lost their state class or empty unit start new statistics.
+
+    Without their old statistics the recorder has no metadata to compare the
+    new shape against, so it raises no repair issue for them.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=MOCK_UID, version=2, minor_version=1, data=_DATA
+    )
+    entry.add_to_hass(hass)
+    entity_ids = {
+        unique_id: entity_registry.async_get_or_create(
+            "sensor", DOMAIN, unique_id, config_entry=entry
+        ).entity_id
+        for unique_id in _SENSOR_UIDS
+    }
+    hass.config.components.update(components)
+    instance = MagicMock()
+    with patch(
+        "custom_components.habitron.recorder.get_instance", return_value=instance
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.minor_version == 2
+    assert instance.async_clear_statistics.call_count == clears
+    assert [
+        call.args[0] for call in instance.async_clear_statistics.call_args_list
+    ] == [
+        [entity_ids[uid] for uid, cleared in _SENSOR_UIDS.items() if cleared]
+    ] * clears
 
 
 async def test_unload_entry(
@@ -826,3 +902,148 @@ async def test_router_issue_is_cleared_when_the_entry_unloads(
 
     assert await hass.config_entries.async_unload(setup_integration.entry_id)
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def _async_setup(coordinator: HbtnCoordinator) -> None:
+    """Build a hub reporting its MAC, as the real setup would."""
+    coordinator._client = AsyncMock()
+    coordinator._client.handle_firmware.return_value = (b"", 0)
+    coordinator.host = MOCK_HOST
+    coordinator.hub = SmartHub(uid=MOCK_UID, lan_mac=MOCK_MAC, macs=[MOCK_MAC])
+    await coordinator._async_resolve_uid()
+    # The real setup talks to the hub here, letting a concurrent setup run.
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+
+@pytest.fixture
+def mock_bus() -> Generator[None]:
+    """Run the coordinator's real setup and polls over a stubbed bus."""
+    with (
+        patch(
+            "custom_components.habitron.coordinator.HbtnCoordinator.async_setup",
+            new=_async_setup,
+        ),
+        patch(
+            "custom_components.habitron.coordinator.async_refresh_system",
+            new=AsyncMock(return_value=4711),
+        ),
+        patch(
+            "custom_components.habitron.coordinator.async_refresh_hub",
+            new=AsyncMock(),
+        ),
+    ):
+        yield
+
+
+@pytest.mark.usefixtures(
+    "setup_homeassistant", "mock_habitron_client", "mock_ws_provider", "mock_bus"
+)
+async def test_setup_adopts_before_the_update_listener_exists(
+    hass: HomeAssistant,
+) -> None:
+    """Rewriting the entry must not reload the entry that is still setting up.
+
+    ``async_update_entry`` fires the update listeners, and ours reloads
+    unconditionally -- so the identity has to be adopted before that listener
+    is registered.
+    """
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=MOCK_NAME,
+        unique_id="habitron_192.168.1.50",
+        data={CONF_HOST: MOCK_HOST},
+    )
+    entry.add_to_hass(hass)
+
+    with patch.object(
+        type(hass.config_entries),
+        "async_reload",
+        new=AsyncMock(return_value=True),
+    ) as reload:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert entry.unique_id == MOCK_UID
+    reload.assert_not_called()
+
+
+@pytest.mark.usefixtures(
+    "setup_homeassistant", "mock_habitron_client", "mock_ws_provider", "mock_bus"
+)
+async def test_concurrent_legacy_entries_of_one_hub_load_only_once(
+    hass: HomeAssistant,
+) -> None:
+    """Two carried-over entries for the same hub cannot both claim its MAC.
+
+    The custom integration keys a hub without a usable MAC by its serial or its
+    host, so one hub can arrive as two entries. Set up concurrently, both read
+    the same MAC; the second must find it taken even though the build still
+    yields to the event loop after the identity check.
+    """
+    entries = [
+        MockConfigEntry(
+            domain=DOMAIN,
+            title=MOCK_NAME,
+            unique_id=unique_id,
+            data={CONF_HOST: MOCK_HOST},
+        )
+        for unique_id in ("HBT-123456", "habitron_192.168.1.50")
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
+
+    # Loading the integration sets up all its entries concurrently.
+    assert await async_setup_component(hass, DOMAIN, {})
+    await hass.async_block_till_done()
+
+    assert [entry.state for entry in entries] == [
+        ConfigEntryState.LOADED,
+        ConfigEntryState.SETUP_ERROR,
+    ]
+    assert [entry.unique_id for entry in entries] == [MOCK_UID, "habitron_192.168.1.50"]
+
+
+@pytest.mark.usefixtures("setup_homeassistant", "mock_habitron_client", "mock_bus")
+@pytest.mark.usefixtures(
+    "setup_homeassistant", "mock_habitron_client", "mock_ws_provider", "mock_bus"
+)
+async def test_rediscovery_after_migration_updates_the_live_entry(
+    hass: HomeAssistant,
+) -> None:
+    """A migrated hub that moves is followed by its live entry, not an ignored one.
+
+    The hub was ignored once and then carried over from the custom integration
+    under a serial. Setup moves the live entry onto the MAC and drops the
+    ignored entry, so a later discovery at a new address finds the live one.
+    """
+    MockConfigEntry(
+        domain=DOMAIN, unique_id=MOCK_UID, source=SOURCE_IGNORE
+    ).add_to_hass(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=MOCK_NAME,
+        unique_id="HBT-123456",
+        data={CONF_HOST: MOCK_HOST},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": SOURCE_SSDP},
+        data=SsdpServiceInfo(
+            ssdp_usn=f"{MOCK_UDN}::urn:habitron-com:device:SmartHub:1",
+            ssdp_st="urn:habitron-com:device:SmartHub:1",
+            ssdp_location="http://192.168.1.77:80/desc.xml",
+            upnp={ATTR_UPNP_UDN: MOCK_UDN},
+        ),
+    )
+    await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.unique_id == MOCK_UID
+    assert entry.data[CONF_HOST] == "192.168.1.77"

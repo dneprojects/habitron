@@ -23,7 +23,7 @@ from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_SSDP, ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -129,7 +129,11 @@ async def test_discovery_pairs_the_known_hub(hass: HomeAssistant) -> None:
 async def test_discovery_pairs_the_local_entry_with_an_older_id(
     hass: HomeAssistant,
 ) -> None:
-    """An entry keyed by serial or host is the local hub all the same."""
+    """An entry keyed by serial is found by its hub device's MAC.
+
+    Its unique id is left alone: setup adopts the MAC, and only after checking
+    that no other entry holds it.
+    """
     local = MockConfigEntry(
         domain=DOMAIN,
         unique_id="HBT-123456",
@@ -140,13 +144,34 @@ async def test_discovery_pairs_the_local_entry_with_an_older_id(
     )
     local.add_to_hass(hass)
     remote.add_to_hass(hass)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=local.entry_id,
+        identifiers={(DOMAIN, "HBT-123456")},
+        connections={(dr.CONNECTION_NETWORK_MAC, MOCK_MAC)},
+    )
     with patch.object(hass.config_entries, "async_schedule_reload"):
         result = await _discover(hass, _discovery())
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
     assert local.data[KEY_PAIRING] == SECRET
-    assert local.unique_id == MOCK_UID
+    assert local.unique_id == "HBT-123456"
     assert KEY_PAIRING not in remote.data
+
+
+@pytest.mark.usefixtures("setup_homeassistant")
+async def test_discovery_does_not_pair_an_unbound_local_entry(
+    hass: HomeAssistant,
+) -> None:
+    """A ``local`` entry is not this hub unless its MAC says so."""
+    local = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="HBT-123456",
+        data={CONF_HOST: CONF_DEFAULT_HOST, KEY_TOKEN: ""},
+    )
+    local.add_to_hass(hass)
+    result = await _discover(hass, _discovery())
+    assert result["step_id"] == "hub_pairing_confirm"
+    assert KEY_PAIRING not in local.data
 
 
 @pytest.mark.usefixtures("setup_homeassistant")
@@ -290,26 +315,6 @@ async def test_hub_info_tells_whether_it_pairs(
 # ---------- paired entries in the other flows ----------
 
 
-async def test_discovery_without_mac_pairs_the_local_entry(
-    hass: HomeAssistant, setup_homeassistant: None
-) -> None:
-    """A hub without LAN port reports no MAC; its local entry is paired."""
-    local = MockConfigEntry(
-        domain=DOMAIN, unique_id="HBT-1", data={CONF_HOST: CONF_DEFAULT_HOST}
-    )
-    local.add_to_hass(hass)
-    with patch.object(hass.config_entries, "async_schedule_reload"):
-        result = await _discover(hass, _discovery(mac=""))
-    assert result["reason"] == "already_configured"
-    assert local.data[KEY_PAIRING] == SECRET
-    assert local.unique_id == "HBT-1"
-    # Discovery repeats on every start: the same secret reloads nothing.
-    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
-        result = await _discover(hass, _discovery(mac=""))
-    assert result["reason"] == "already_configured"
-    reload.assert_not_called()
-
-
 @pytest.mark.usefixtures("setup_homeassistant", "mock_coordinator_setup")
 async def test_newest_pairing_discovery_wins(hass: HomeAssistant) -> None:
     """A confirm form with an older secret gives way to the new one."""
@@ -384,12 +389,12 @@ async def test_validate_paired_errors(raised: Exception, error: type) -> None:
 @pytest.mark.parametrize(
     ("info", "expected"),
     [
-        (MOCK_SMHUB_INFO, {"title": "smarthub", "mac": MOCK_UID}),
-        ({}, {"title": MOCK_HOST, "mac": None}),
+        (MOCK_SMHUB_INFO, {"title": "smarthub"}),
+        ({}, {"title": MOCK_HOST}),
     ],
 )
-async def test_validate_paired_reads_name_and_mac(info: dict, expected: dict) -> None:
-    """Title and MAC come from the signed hub info."""
+async def test_validate_paired_reads_the_name(info: dict, expected: dict) -> None:
+    """The title comes from the signed hub info."""
     hub_info = AsyncMock(return_value=info)
     with patch("custom_components.habitron.config_flow._async_hub_info", new=hub_info):
         assert await _async_validate_paired(MOCK_HOST, bytes(range(32))) == expected

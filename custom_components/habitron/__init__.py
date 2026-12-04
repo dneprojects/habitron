@@ -5,6 +5,7 @@ import logging
 import re
 from typing import Any, Final, cast
 
+from homeassistant.components import recorder
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant, callback
@@ -71,7 +72,36 @@ async def async_migrate_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -
         # SCAN_INTERVAL; nothing has read it since, so it does not need to be
         # carried along.
         data.pop("update_interval", None)
-        hass.config_entries.async_update_entry(entry, data=data, version=2)
+        hass.config_entries.async_update_entry(
+            entry, data=data, version=2, minor_version=1
+        )
+    if entry.version == 2 and entry.minor_version < 2:
+        _async_clear_statistics_of_categorical_sensors(hass, entry)
+        hass.config_entries.async_update_entry(entry, minor_version=2)
+
+
+# Sensors that lost their state class or their empty unit; the statistics
+# recorded under the old shape would raise a repair issue.
+_STATISTICS_RESET_RE: Final = re.compile(
+    r"_(?:ekey_identifier|ekey_finger|module_status|timeout_\d+|logic_\d+)$"
+)
+
+
+@callback
+def _async_clear_statistics_of_categorical_sensors(
+    hass: HomeAssistant, entry: HabitronConfigEntry
+) -> None:
+    """Clear the long-term statistics of sensors whose shape changed."""
+    if "recorder" not in hass.config.components:
+        return
+    entity_ids = [
+        ent.entity_id
+        for ent in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+        if ent.domain == Platform.SENSOR
+        and _STATISTICS_RESET_RE.search(ent.unique_id or "")
+    ]
+    if entity_ids:
+        recorder.get_instance(hass).async_clear_statistics(entity_ids)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:

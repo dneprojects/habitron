@@ -35,10 +35,10 @@ from habitron_client import (
 from homeassistant.components import network
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import SOURCE_IGNORE, ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.loader import async_get_integration
@@ -104,6 +104,22 @@ class LoggingLevels(Enum):
     warning = 3
     error = 4
     critical = 5
+
+
+@callback
+def async_hub_macs(hass: HomeAssistant, entry: ConfigEntry) -> set[str]:
+    """Return the hub MACs of ``entry``: its unique id and its devices' MACs."""
+    if entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SEA:
+        return set()
+    macs = {mac} if (mac := normalise_mac(entry.unique_id or "")) else set()
+    for device in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id):
+        macs.update(
+            mac
+            for kind, value in device.connections
+            if kind == dr.CONNECTION_NETWORK_MAC
+            and (mac := normalise_mac(value)) is not None
+        )
+    return macs
 
 
 def _is_ipv4(value: str) -> bool:
@@ -379,7 +395,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         await self._async_connect()
         self.hub = await async_build_hub(self.client)
         await self._async_read_hub_info()
-        self._resolve_uid()
+        await self._async_resolve_uid()
         async_check_hub_pairing(
             self.hass, self.entry, self.is_addon, self.hub_pairs, self.smhub_version
         )
@@ -434,18 +450,57 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         finally:
             await self.reinit_hub(1)
 
-    def _resolve_uid(self) -> None:
-        """Settle the identity every device and entity of this entry is keyed by.
-
-        The hub derives its own from its LAN address; this adds only what the
-        library cannot know -- the fallback for a hub that reports no usable
-        address. Carrying an empty uid on would give every device of every such
-        installation the same blank identifier.
-        """
-        if self.hub.uid:
+    async def _async_resolve_uid(self) -> None:
+        """Check the hub belongs to this entry and key the entry by its MAC."""
+        if not self.hub.uid:
+            self.hub.uid = self.entry.unique_id or self.entry.entry_id
+            _LOGGER.debug("Hub reported no usable MAC; using %s as uid", self.uid)
             return
-        self.hub.uid = self.entry.unique_id or self.entry.entry_id
-        _LOGGER.debug("Hub reported no usable MAC; using %s as uid", self.hub.uid)
+
+        # Only the LAN MAC identifies a hub.
+        hub_macs = {self.uid}
+
+        if (bound := async_hub_macs(self.hass, self.entry)) and bound.isdisjoint(
+            hub_macs
+        ):
+            # Another hub answers at the stored address, e.g. after a DHCP change.
+            raise ConfigEntryNotReady(
+                translation_domain=DOMAIN,
+                translation_key="wrong_hub",
+                translation_placeholders={
+                    "host": self.host,
+                    "expected": min(bound),
+                    "found": self.uid,
+                },
+            )
+        # Replace an ignored entry for this hub, as a config flow would.
+        for ignored in self.hass.config_entries.async_entries(
+            DOMAIN, include_ignore=True
+        ):
+            if ignored.source == SOURCE_IGNORE and ignored.unique_id == self.uid:
+                await self.hass.config_entries.async_remove(ignored.entry_id)
+
+        # No await from here on, or a concurrent setup could pass the check too.
+        if any(
+            not bound_elsewhere.isdisjoint(hub_macs)
+            for other in self.hass.config_entries.async_entries(DOMAIN)
+            if other.entry_id != self.entry.entry_id
+            and other.source != SOURCE_IGNORE
+            and (bound_elsewhere := async_hub_macs(self.hass, other))
+        ):
+            raise ConfigEntryError(
+                translation_domain=DOMAIN,
+                translation_key="duplicate_hub",
+                translation_placeholders={"host": self.host, "uid": self.uid},
+            )
+        if self.entry.unique_id != self.uid:
+            _LOGGER.debug(
+                "Adopting hub identity for %s: %s -> %s",
+                self.entry.title,
+                self.entry.unique_id,
+                self.uid,
+            )
+            self.hass.config_entries.async_update_entry(self.entry, unique_id=self.uid)
 
     async def _register_iconset(self) -> None:
         """Register the Habitron frontend iconset (HACS only, best effort)."""

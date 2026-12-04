@@ -15,6 +15,7 @@ from habitron_client import (
 )
 
 from homeassistant.components.sensor import (
+    DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -36,13 +37,8 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import (
-    HbtnAreaMixin,
-    async_subscribe_member,
-    deviating_area_id,
-    hbtn_device_info,
-)
-from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA
+from ._helpers import async_subscribe_member, hbtn_device_info
+from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_SENSORS, SeaConfigEntry, SeaSensor
 
@@ -67,18 +63,24 @@ async def async_setup_entry(  # noqa: C901
     hbtn_cord = coordinator
 
     area_reg = ar.async_get(hass)
-    area_ids = {
-        area.nmbr: area_reg.async_get_or_create(area.name).id for area in hbtn_rt.areas
-    }
-    # Snapshot the already-registered ids *before* adding, so an analog input's
-    # deviating area is stamped only at first creation and a reload never
-    # overwrites a later user area choice.
+    bus_area_names = {area.nmbr: area.name for area in hbtn_rt.areas}
+
+    def bus_area_id(area_no: int) -> str | None:
+        """Return the HA area for a bus area, creating it only when needed."""
+        name = bus_area_names.get(area_no)
+        return area_reg.async_get_or_create(name).id if name else None
+
+    # Set an analog input's own area only on first registration, never on reload.
+    ent_reg = er.async_get(hass)
     known_unique_ids = {
         registered.unique_id
-        for registered in er.async_entries_for_config_entry(
-            er.async_get(hass), entry.entry_id
-        )
+        for registered in er.async_entries_for_config_entry(ent_reg, entry.entry_id)
+    } | {
+        unique_id
+        for domain, platform, unique_id in ent_reg.deleted_entities
+        if domain == SENSOR_DOMAIN and platform == DOMAIN
     }
+    pending_areas: dict[str, str] = {}
 
     new_devices: list[SensorEntity] = []
     for smhub_sensor in coordinator.sensors:
@@ -181,10 +183,12 @@ async def async_setup_entry(  # noqa: C901
         for ain in hbt_module.analogins:
             if ain.type == 3:
                 analog = AnalogSensor(hbt_module, ain, hbtn_cord, len(new_devices))
-                if analog.unique_id not in known_unique_ids:
-                    analog.set_initial_area(
-                        deviating_area_id(ain.area, hbt_module.area, area_ids)
-                    )
+                if (
+                    ain.area not in (0, hbt_module.area)
+                    and analog.unique_id not in known_unique_ids
+                    and (area_id := bus_area_id(ain.area)) is not None
+                ):
+                    pending_areas[cast(str, analog.unique_id)] = area_id
                 new_devices.append(analog)
         for mod_sensor in hbt_module.sensors:
             if mod_sensor.name[0:11] == "Temperature":
@@ -288,6 +292,26 @@ async def async_setup_entry(  # noqa: C901
             )
         )
 
+    if pending_areas:
+        # On registry creation, since a disabled entity is never added.
+        @callback
+        def _async_stamp_area(
+            event: Event[er.EventEntityRegistryUpdatedData],
+        ) -> None:
+            if event.data["action"] != "create":
+                return
+            registered = ent_reg.async_get(event.data["entity_id"])
+            if (
+                registered is not None
+                and registered.config_entry_id == entry.entry_id
+                and (area_id := pending_areas.pop(registered.unique_id, None))
+            ):
+                ent_reg.async_update_entity(registered.entity_id, area_id=area_id)
+
+        entry.async_on_unload(
+            hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _async_stamp_area)
+        )
+
     if new_devices:
         async_add_entities(new_devices)
 
@@ -334,7 +358,7 @@ class HbtnSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
     """Base representation of a Habitron sensor."""
 
     _attr_has_entity_name = True
-    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
 
     def __init__(
         self,
@@ -357,11 +381,6 @@ class HbtnSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
     def device_info(self) -> DeviceInfo:
         """Return information to link this entity with the correct device."""
         return hbtn_device_info(self._module.uid)
-
-    @property
-    def name(self) -> str | None:
-        """Return the display name of this sensor."""
-        return self._attr_name
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
@@ -409,6 +428,7 @@ class HbtnSensorEntityDescription(SensorEntityDescription):
     subscribe_fn: Callable[[Any, int], Any] | None = None
     diag_check: bool = False
     disambiguate: bool = False
+    translated_name: bool = False
 
 
 class HbtnDescribedSensor(HbtnSensor):
@@ -439,6 +459,8 @@ class HbtnDescribedSensor(HbtnSensor):
         self._attr_unique_id = f"{module.uid}_{description.key}"
         if description.disambiguate:
             self._attr_unique_id = f"{self._attr_unique_id}_{sensor.nmbr}"
+        if description.translated_name:
+            del self._attr_name
         if description.diag_check and sensor.is_diagnostic:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
             self._attr_entity_registry_enabled_default = False
@@ -485,6 +507,7 @@ WIND_DESCRIPTION = HbtnSensorEntityDescription(
 WIND_PEAK_DESCRIPTION = HbtnSensorEntityDescription(
     key="wind_peak",
     translation_key="wind_peak",
+    translated_name=True,
     device_class=SensorDeviceClass.WIND_SPEED,
     native_unit_of_measurement=UnitOfSpeed.METERS_PER_SECOND,
     suggested_display_precision=1,
@@ -517,7 +540,6 @@ VOLTAGE_DESCRIPTION = HbtnSensorEntityDescription(
 TIMEOUT_DESCRIPTION = HbtnSensorEntityDescription(
     key="timeout",
     translation_key="time_out",
-    native_unit_of_measurement="",
     value_fn=lambda module, idx: module.chan_timeouts[idx].value,
     subscribe_fn=lambda module, idx: module.chan_timeouts[idx],
     diag_check=True,
@@ -525,7 +547,7 @@ TIMEOUT_DESCRIPTION = HbtnSensorEntityDescription(
 )
 
 
-class AnalogSensor(HbtnAreaMixin, HbtnSensor):
+class AnalogSensor(HbtnSensor):
     """Representation of a Sensor."""
 
     _attr_native_unit_of_measurement = PERCENTAGE
@@ -585,6 +607,7 @@ class EKeySensorId(HbtnSensor):
     """Representation of an ekey identifier sensor."""
 
     _attr_translation_key = "ekey_id"
+    _attr_state_class = None
 
     def __init__(
         self,
@@ -597,7 +620,7 @@ class EKeySensorId(HbtnSensor):
         super().__init__(module, sensor, coord, idx)
         self.sensor = sensor
         self._attr_unique_id = f"{self._module.uid}_ekey_identifier"
-        self._attr_name = "Identifier Value"
+        del self._attr_name
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
@@ -609,6 +632,7 @@ class EKeySensorFngr(HbtnSensor):
     """Representation of an ekey finger sensor."""
 
     _attr_translation_key = "ekey_finger"
+    _attr_state_class = None
 
     def __init__(
         self,
@@ -621,7 +645,7 @@ class EKeySensorFngr(HbtnSensor):
         super().__init__(module, sensor, coord, idx)
         self.sensor = sensor
         self._attr_unique_id = f"{self._module.uid}_ekey_finger"
-        self._attr_name = "Finger Value"
+        del self._attr_name
 
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
@@ -632,7 +656,7 @@ class EKeySensorFngr(HbtnSensor):
 class HbtnDiagSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
     """Base representation of a Habitron sensor."""
 
-    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
 
     def __init__(
         self,
@@ -696,11 +720,11 @@ class TemperatureDSensor(HostReadingMixin, HbtnDiagSensor):
     ) -> None:
         """Initialize the sensor."""
         super().__init__(module, diag, coord, idx)
-        key = (
-            "cpu_temperature" if diag.name == "CPU Temperature" else "power_temperature"
-        )
+        if diag.name == "CPU Temperature":
+            key, self._attr_translation_key = "cpu_temperature", "cpu_temperature"
+        else:
+            key, self._attr_translation_key = "power_temperature", "power_temp"
         self._attr_unique_id = f"{self._module.uid}_{key}"
-        self._attr_name = diag.name
         self._diag = diag
 
     async def async_added_to_hass(self) -> None:
@@ -715,6 +739,8 @@ class StatusSensor(HbtnDiagSensor):
     """Representation of a Sensor."""
 
     _attr_has_entity_name = True
+    _attr_state_class = None
+    _attr_translation_key = "module_status"
 
     def __init__(
         self,
@@ -726,22 +752,16 @@ class StatusSensor(HbtnDiagSensor):
         """Initialize the sensor."""
         super().__init__(module, diag, coord, idx)
         self._attr_unique_id = f"{self._module.uid}_module_status"
-        self._attr_name = diag.name
 
     @callback
     def _refresh_native_value(self) -> None:
-        """Read this sensor's value and icon out of the model."""
+        """Read this sensor's value out of the model."""
         self._attr_native_value = self._module.diags[self._diag_idx].value
-        if self._attr_native_value:
-            self._attr_icon = "mdi:lan-disconnect"
-        else:
-            self._attr_icon = "mdi:lan-check"
 
 
 class LogicSensor(HbtnSensor):
     """Representation of a logic state sensor."""
 
-    _attr_native_unit_of_measurement = ""
     _attr_translation_key = "logic_state"
 
     def __init__(
@@ -756,7 +776,11 @@ class LogicSensor(HbtnSensor):
         self.idx = logic.idx
         self.logic = logic
         self._attr_unique_id = f"{self._module.uid}_logic_{logic.nmbr}"
-        self._attr_name = f"Cnt{logic.nmbr + 1}: {logic.name}"
+        self._attr_translation_placeholders = {
+            "number": str(logic.nmbr + 1),
+            "name": logic.name,
+        }
+        del self._attr_name
 
     @callback
     def _refresh_native_value(self) -> None:
@@ -771,6 +795,9 @@ class LogicSensorPush(LogicSensor):
         """Run when this Entity has been added to HA."""
         await super().async_added_to_hass()
         async_subscribe_member(self, self.logic, self._handle_coordinator_update)
+
+
+_TRANSLATED_HOST_KEYS = ("memory_usage", "disk_usage", "cpu_load")
 
 
 class PercSensor(HostReadingMixin, HbtnSensor):
@@ -791,20 +818,21 @@ class PercSensor(HostReadingMixin, HbtnSensor):
         self._is_diag = perctg.is_diagnostic
         # One class serves three readings; the key has to say which, or they
         # would share an id. Same keys as the core integration uses.
-        if self._attr_name[:6].lower() == "memory":  # type: ignore[index]
-            self._attr_icon = "mdi:memory"
+        name = perctg.name.lower()
+        if name.startswith("memory"):
             key = "memory_usage"
-        elif self._attr_name[:4].lower() == "disk":  # type: ignore[index]
-            self._attr_icon = "mdi:harddisk"
+        elif name.startswith("disk"):
             key = "disk_usage"
-        elif self._attr_name.lower() == "cpu load":  # type: ignore[union-attr]
-            self._attr_icon = "mdi:timer-alert-outline"
+        elif name == "cpu load":
             key = "cpu_load"
         else:
             self._attr_icon = "mdi:percent-circle-outline"
             key = f"percentage_{perctg.nmbr}"
+        if key in _TRANSLATED_HOST_KEYS:
+            self._attr_translation_key = key
+            del self._attr_name
         self._attr_unique_id = f"{self._module.uid}_{key}"
-        if self._is_diag:
+        if self._is_diag or key in ("memory_usage", "disk_usage"):
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
             self._attr_entity_registry_enabled_default = (
                 False  # Entity will initially be disabled
@@ -844,9 +872,9 @@ class FrequencySensor(HostReadingMixin, HbtnSensor):
         super().__init__(cast("Module", module), freq, coord, idx)
         self._member = freq
         self._is_diag = freq.is_diagnostic
-        if self._attr_name.lower() == "cpu frequency":  # type: ignore[union-attr]
-            self._attr_icon = "mdi:clock-fast"
-            key = "cpu_frequency"
+        if freq.name.lower() == "cpu frequency":
+            key = self._attr_translation_key = "cpu_frequency"
+            del self._attr_name
         else:
             self._attr_icon = "mdi:sine-wave"
             key = f"frequency_{freq.nmbr}"

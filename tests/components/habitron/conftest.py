@@ -88,6 +88,20 @@ def entity_registry_enabled_by_default() -> Generator[None]:
         yield
 
 
+@pytest.fixture(autouse=True)
+def mock_hub_mac() -> Generator[AsyncMock]:
+    """Report the hub's MAC unless a test says otherwise.
+
+    The config flow probes the hub for its MAC, the only identity it keys on;
+    a test for the "no MAC" path sets ``mock_hub_mac.return_value = None``.
+    """
+    with patch(
+        "custom_components.habitron.config_flow._async_hub_mac",
+        new=AsyncMock(return_value=MOCK_UID),
+    ) as mock:
+        yield mock
+
+
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Build a ready-to-add Habitron config entry."""
@@ -115,16 +129,8 @@ def mock_habitron_client() -> Generator[MagicMock]:
             new=AsyncMock(return_value=(True, MOCK_NAME)),
         ) as mock_test,
         patch(
-            "custom_components.habitron.config_flow.ConfigFlow._discover_habitron",
+            "custom_components.habitron.config_flow.discover_smarthubs",
             new=AsyncMock(return_value=[]),
-        ),
-        # The MAC probe and HA-source-IP lookup open sockets; stub them so the
-        # config-flow tests don't hit the network. Default the MAC probe to
-        # ``None`` (no MAC) so discovery falls back to the UDN/serial id the
-        # tests assert on; tests that exercise the MAC path override it.
-        patch(
-            "custom_components.habitron.config_flow._async_hub_mac",
-            new=AsyncMock(return_value=None),
         ),
         patch(
             "custom_components.habitron.config_flow.get_host_ip",

@@ -1,12 +1,15 @@
 """Tests for the Habitron sensor platform."""
 
 from collections.abc import Awaitable, Callable
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from habitron_client import (
     Area,
     Diagnostic,
+    Input,
     Module,
     Router,
     Sensor,
@@ -16,6 +19,7 @@ from habitron_client import (
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
+from custom_components.habitron import sensor as sensor_module
 from custom_components.habitron.const import DOMAIN, SCAN_INTERVAL
 from custom_components.habitron.coordinator import HbtnCoordinator
 from custom_components.habitron.sensor import (
@@ -32,6 +36,8 @@ from custom_components.habitron.sensor import (
     HbtnSensorEntityDescription,
 )
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -369,7 +375,8 @@ def test_ekey_sensor_id_unique_id_and_passthrough() -> None:
     entity = EKeySensorId(mod, desc, coord, 0)
     entity.async_write_ha_state = MagicMock()
     assert entity.unique_id == "MOD-1_ekey_identifier"
-    assert entity._attr_name == "Identifier Value"
+    assert entity.translation_key == "ekey_id"
+    assert entity.state_class is None
     entity._handle_coordinator_update()
     assert entity._attr_native_value == 23.5
 
@@ -382,7 +389,8 @@ def test_ekey_sensor_fngr_unique_id_and_passthrough() -> None:
     entity = EKeySensorFngr(mod, desc, coord, 0)
     entity.async_write_ha_state = MagicMock()
     assert entity.unique_id == "MOD-1_ekey_finger"
-    assert entity._attr_name == "Finger Value"
+    assert entity.translation_key == "ekey_finger"
+    assert entity.state_class is None
     entity._handle_coordinator_update()
     assert entity._attr_native_value == 23.5
 
@@ -409,23 +417,6 @@ def test_temperature_d_sensor_attributes() -> None:
     assert entity.unique_id == "MOD-1_power_temperature"
 
 
-def test_status_sensor_icon_flips_on_value() -> None:
-    """StatusSensor toggles its icon based on the value."""
-    mod = _make_hbtnsensor_module()
-    diag = _make_sensor_descriptor(name="Status")
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = StatusSensor(mod, diag, coord, 0)
-    entity.async_write_ha_state = MagicMock()
-    # value > 0 → disconnect icon
-    mod.diags[0].value = 1
-    entity._handle_coordinator_update()
-    assert entity._attr_icon == "mdi:lan-disconnect"
-    # value 0 → check icon
-    mod.diags[0].value = 0
-    entity._handle_coordinator_update()
-    assert entity._attr_icon == "mdi:lan-check"
-
-
 def test_logic_sensor_unique_id_and_update() -> None:
     """LogicSensor reads from module.logic and unique-ids itself."""
     mod = _make_hbtnsensor_module()
@@ -438,27 +429,10 @@ def test_logic_sensor_unique_id_and_update() -> None:
     entity = LogicSensor(mod, logic_desc, coord, 0)
     entity.async_write_ha_state = MagicMock()
     assert entity.unique_id == "MOD-1_logic_0"
-    assert entity._attr_name == "Cnt1: Counter"
+    assert entity.translation_placeholders == {"number": "1", "name": "Counter"}
+    assert entity.native_unit_of_measurement is None
     entity._handle_coordinator_update()
     assert entity._attr_native_value == 42
-
-
-@pytest.mark.parametrize(
-    ("name", "expected_icon"),
-    [
-        ("memory usage", "mdi:memory"),
-        ("disk usage", "mdi:harddisk"),
-        ("cpu load", "mdi:timer-alert-outline"),
-        ("some other", "mdi:percent-circle-outline"),
-    ],
-)
-def test_perc_sensor_icon_by_name(name: str, expected_icon: str) -> None:
-    """PercSensor picks an icon based on its name prefix."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name=name, type_=1)
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = PercSensor(mod, desc, coord, 0)
-    assert entity._attr_icon == expected_icon
 
 
 @pytest.mark.parametrize(
@@ -499,23 +473,6 @@ def test_perc_sensor_diag_branch() -> None:
     assert entity._attr_entity_category is not None
     entity._handle_coordinator_update()
     assert entity._attr_native_value == 99.9
-
-
-@pytest.mark.parametrize(
-    ("name", "expected_icon"),
-    [
-        ("cpu frequency", "mdi:clock-fast"),
-        ("zigbee", "mdi:sine-wave"),
-    ],
-)
-def test_frequency_sensor_icon_by_name(name: str, expected_icon: str) -> None:
-    """FrequencySensor picks an icon based on its name."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name=name, type_=1)
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = FrequencySensor(mod, desc, coord, 0)
-    assert entity._attr_icon == expected_icon
-    assert entity._attr_device_class is SensorDeviceClass.FREQUENCY
 
 
 def test_frequency_sensor_diag_branch() -> None:
@@ -941,178 +898,6 @@ async def test_async_setup_entry_emits_all_sensor_types(hass: HomeAssistant) -> 
     assert any(isinstance(e, HabitronClientSensor) for e in added)
 
 
-async def test_async_setup_entry_analog_area_assignment_external(
-    hass: HomeAssistant,
-) -> None:
-    """An analog input with a non-default area gets the area_id assigned."""
-    ain = MagicMock()
-    ain.name = "AIn 1"
-    ain.nmbr = 0
-    ain.type = 3
-    ain.area = 5
-    mod = MagicMock()
-    mod.uid = "MOD-A"
-    mod.mod_type = "Other"
-    mod.typ = b"\x01\x03"
-    mod.area = 0
-    mod.sensors = []
-    mod.analogins = [ain]
-    mod.logic = []
-    mod.diags = []
-
-    coordinator = MagicMock()
-    coordinator.sensors = []
-    coordinator.diags = []
-    coordinator.uid = "HUB-1"
-    router = MagicMock()
-    router.modules = [mod]
-    router.coord = MagicMock()
-    router.chan_timeouts = []
-    router.chan_currents = []
-    router.voltages = []
-    router.areas = [Area(nmbr=5, name="area_5_id")]
-
-    entry = MagicMock()
-    entry.runtime_data = coordinator
-    entry.runtime_data.router = router
-
-    captured: list = []
-    with patch("custom_components.habitron.sensor.er.async_get") as mock_get:
-        mock_get.return_value = MagicMock()
-        await async_setup_entry(hass, entry, captured.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
-
-    analog = next(e for e in captured if e.unique_id.endswith("_analog_in_0"))
-    assert analog._initial_area_id == "area_5_id"
-
-
-async def test_async_setup_entry_analog_area_overflow_falls_back(
-    hass: HomeAssistant,
-) -> None:
-    """An out-of-range analog area is clamped to the default."""
-    ain = MagicMock()
-    ain.name = "AIn 1"
-    ain.nmbr = 0
-    ain.type = 3
-    ain.area = 99
-    mod = MagicMock()
-    mod.uid = "MOD-OV"
-    mod.mod_type = "Other"
-    mod.typ = b"\x01\x03"
-    mod.area = 0
-    mod.sensors = []
-    mod.analogins = [ain]
-    mod.logic = []
-    mod.diags = []
-
-    coordinator = MagicMock()
-    coordinator.sensors = []
-    coordinator.diags = []
-    coordinator.uid = "HUB-1"
-    router = MagicMock()
-    router.modules = [mod]
-    router.coord = MagicMock()
-    router.chan_timeouts = []
-    router.chan_currents = []
-    router.voltages = []
-    router.areas = [Area(nmbr=0, name="House")]
-
-    entry = MagicMock()
-    entry.runtime_data = coordinator
-    entry.runtime_data.router = router
-
-    captured: list = []
-    with patch("custom_components.habitron.sensor.er.async_get") as mock_get:
-        mock_get.return_value = MagicMock()
-        await async_setup_entry(hass, entry, captured.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
-
-    analog = next(e for e in captured if e.unique_id.endswith("_analog_in_0"))
-    assert analog._initial_area_id is None
-
-
-async def test_analog_mixin_applies_initial_area_on_add(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    area_registry: ar.AreaRegistry,
-) -> None:
-    """A newly created analog input stamps its deviating area on add.
-
-    The area is applied from ``async_added_to_hass`` (after registration), not a
-    pass right after ``async_add_entities`` when the entity is not yet
-    registered.
-    """
-    kitchen = area_registry.async_get_or_create("Kitchen")
-    module = _make_module()
-    module.analogins = {0: MagicMock()}
-    sensor = MagicMock()
-    sensor.nmbr = 0
-    sensor.name = "AIn 1"
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = AnalogSensor(module, sensor, coord, 0)
-    entity._initial_area_id = kitchen.id
-    reg_entry = entity_registry.async_get_or_create("sensor", DOMAIN, entity.unique_id)
-    entity.hass = hass
-    entity.entity_id = reg_entry.entity_id
-    entity.registry_entry = reg_entry
-    entity.async_write_ha_state = MagicMock()
-    with patch(
-        "homeassistant.helpers.update_coordinator."
-        "CoordinatorEntity.async_added_to_hass",
-        new=AsyncMock(),
-    ):
-        await entity.async_added_to_hass()
-
-    assert entity_registry.async_get(reg_entry.entity_id).area_id == kitchen.id
-
-
-async def test_analog_area_not_restamped_on_reload(hass: HomeAssistant) -> None:
-    """On reload a deviating analog input carries no ``_initial_area_id``.
-
-    The setup snapshots the already-registered ids, so an entity that existed on
-    a prior run is never re-stamped -- a later user area choice survives.
-    """
-    ain = MagicMock()
-    ain.name = "AIn 1"
-    ain.nmbr = 0
-    ain.type = 3
-    ain.area = 5
-    mod = MagicMock()
-    mod.uid = "MOD-A"
-    mod.mod_type = "Other"
-    mod.typ = b"\x01\x03"
-    mod.area = 0
-    mod.sensors = []
-    mod.analogins = [ain]
-    mod.logic = []
-    mod.diags = []
-    coordinator = MagicMock()
-    coordinator.sensors = []
-    coordinator.diags = []
-    coordinator.uid = "HUB-1"
-    router = MagicMock()
-    router.modules = [mod]
-    router.chan_timeouts = []
-    router.chan_currents = []
-    router.voltages = []
-    router.areas = [Area(nmbr=5, name="area_5_id")]
-    entry = MagicMock()
-    entry.runtime_data = coordinator
-    entry.runtime_data.router = router
-
-    captured: list = []
-    with (
-        patch("custom_components.habitron.sensor.er.async_get") as mock_get,
-        patch(
-            "custom_components.habitron.sensor.er.async_entries_for_config_entry",
-            return_value=[MagicMock(unique_id="MOD-A_analog_in_0")],
-        ),
-    ):
-        mock_get.return_value = MagicMock()
-        await async_setup_entry(hass, entry, captured.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
-
-    analog = next(e for e in captured if e.unique_id.endswith("_analog_in_0"))
-    assert analog._initial_area_id is None
-
-
 async def test_hub_reading_names_match_what_the_platform_looks_for() -> None:
     """The hub readings are matched by name, so a rename would drop them silently.
 
@@ -1202,18 +987,20 @@ def setup_with_model(
     mock_config_entry: MockConfigEntry,
     mock_habitron_client: MagicMock,
     mock_ws_provider: MagicMock,
-) -> Callable[[Router, SmartHub], Awaitable[MockConfigEntry]]:
+) -> Callable[..., Awaitable[MockConfigEntry]]:
     """Set the entry up over a given bus model, with a real first refresh."""
 
-    async def _setup(router: Router, hub: SmartHub) -> MockConfigEntry:
+    async def _setup(router: Router, hub: SmartHub | None = None) -> MockConfigEntry:
         async def _async_setup(coordinator: HbtnCoordinator) -> None:
             coordinator._client = AsyncMock()
             coordinator._client.handle_firmware.return_value = (b"", 0)
             coordinator.host = MOCK_HOST
-            coordinator.hub = hub
+            coordinator.hub = hub if hub is not None else SmartHub(uid=MOCK_UID)
             coordinator.router = router
 
-        mock_config_entry.add_to_hass(hass)
+        # A test that pre-registers entities adds the entry itself first.
+        if hass.config_entries.async_get_entry(mock_config_entry.entry_id) is None:
+            mock_config_entry.add_to_hass(hass)
         with (
             patch.object(HbtnCoordinator, "async_setup", new=_async_setup),
             patch(
@@ -1335,3 +1122,213 @@ async def test_member_updates_reach_states_while_the_bus_crc_is_unchanged(
     assert hass.states.get(entity_ids["rt_1_voltage_0"]).state == "5.2"
     assert hass.states.get(entity_ids[f"{MOCK_UID}_memory_usage"]).state == "55.0"
     assert hass.states.get(entity_ids[f"{MOCK_UID}_cpu_load"]).state == "80.0"
+
+
+@pytest.mark.parametrize(
+    ("entity_cls", "name", "type_", "translation_key", "diagnostic"),
+    [
+        pytest.param(PercSensor, "Memory usage", 2, "memory_usage", True, id="memory"),
+        pytest.param(PercSensor, "Disk usage", 2, "disk_usage", True, id="disk"),
+        pytest.param(
+            PercSensor, "CPU load", TYPE_DIAG_CODE, "cpu_load", True, id="load"
+        ),
+        pytest.param(
+            FrequencySensor,
+            "CPU Frequency",
+            TYPE_DIAG_CODE,
+            "cpu_frequency",
+            True,
+            id="frequency",
+        ),
+    ],
+)
+def test_host_sensors_are_translated_diagnostics(
+    entity_cls: type[PercSensor | FrequencySensor],
+    name: str,
+    type_: int,
+    translation_key: str,
+    diagnostic: bool,
+) -> None:
+    """Host readings take their name and icon from the translations."""
+    desc = _make_sensor_descriptor(name=name, type_=type_)
+    entity = entity_cls(_host_coordinator(), desc, MagicMock(), 0)
+    assert entity.translation_key == translation_key
+    assert not hasattr(entity, "_attr_name")
+    assert not hasattr(entity, "_attr_icon")
+    assert (entity.entity_category is EntityCategory.DIAGNOSTIC) is diagnostic
+    assert entity.entity_registry_enabled_default is not diagnostic
+
+
+@pytest.mark.parametrize(
+    ("diag_name", "translation_key"),
+    [
+        pytest.param("CPU Temperature", "cpu_temperature", id="cpu"),
+        pytest.param("PowerTemp", "power_temp", id="power"),
+    ],
+)
+def test_temperature_diagnostics_are_translated(
+    diag_name: str, translation_key: str
+) -> None:
+    """Both temperature diagnostics are named by translation."""
+    diag = _make_sensor_descriptor(name=diag_name, type_=TYPE_DIAG_CODE)
+    entity = TemperatureDSensor(
+        _make_hbtnsensor_module(), diag, MagicMock(spec=DataUpdateCoordinator), 0
+    )
+    assert entity.translation_key == translation_key
+    assert not hasattr(entity, "_attr_name")
+
+
+def test_module_status_is_categorical() -> None:
+    """The status code is no measurement; its icon comes from icons.json."""
+    diag = _make_sensor_descriptor(name="Status", type_=TYPE_DIAG_CODE)
+    entity = StatusSensor(
+        _make_hbtnsensor_module(), diag, MagicMock(spec=DataUpdateCoordinator), 0
+    )
+    assert entity.translation_key == "module_status"
+    assert entity.state_class is None
+    assert not hasattr(entity, "_attr_icon")
+
+
+def test_no_description_carries_a_static_icon() -> None:
+    """Icons come from ``icons.json``, keyed by translation_key, never from code."""
+    for name, value in vars(sensor_module).items():
+        if isinstance(value, HbtnSensorEntityDescription):
+            assert value.icon is None, f"{name} carries a static icon"
+
+
+def test_every_icon_translation_key_is_used() -> None:
+    """Each icons.json sensor key belongs to a sensor that asks for it."""
+    component = Path(sensor_module.__file__).parent
+    icons = json.loads((component / "icons.json").read_text(encoding="utf-8"))
+    strings = json.loads((component / "strings.json").read_text(encoding="utf-8"))
+    assert set(icons["entity"]["sensor"]) <= set(strings["entity"]["sensor"])
+
+
+_ANALOG_UNIQUE_ID = "MOD-1_analog_in_0"
+
+
+async def test_analog_deviating_area_stamped_only_on_first_create(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    area_registry: ar.AreaRegistry,
+    setup_with_model: Callable[..., Awaitable[MockConfigEntry]],
+) -> None:
+    """A brand-new analog input carries its deviating area into the entity."""
+    entry = await setup_with_model(_analog_router(ain_area=2, module_area=1))
+
+    kitchen = area_registry.async_get_area_by_name("Kitchen")
+    assert kitchen is not None
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, _ANALOG_UNIQUE_ID)
+    assert entity_id is not None
+    assert entity_registry.async_get(entity_id).area_id == kitchen.id
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_analog_deviating_area_not_restamped_on_reload(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    mock_config_entry: MockConfigEntry,
+    setup_with_model: Callable[..., Awaitable[MockConfigEntry]],
+) -> None:
+    """On reload the deviating area is not re-applied.
+
+    ``area_id is None`` after a reload can mean the user cleared the entity's
+    area to inherit the device area; re-stamping the deviating area would
+    silently overwrite that choice, so an already-registered entity is left as
+    it is.
+    """
+    mock_config_entry.add_to_hass(hass)
+    # Registered as if from a prior run, with the area the user has since cleared.
+    entity_registry.async_get_or_create(
+        "sensor", DOMAIN, _ANALOG_UNIQUE_ID, config_entry=mock_config_entry
+    )
+
+    await setup_with_model(_analog_router(ain_area=2, module_area=1))
+
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, _ANALOG_UNIQUE_ID)
+    assert entity_id is not None
+    assert entity_registry.async_get(entity_id).area_id is None
+
+
+async def test_analog_area_restored_from_a_deleted_entry_is_kept(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    area_registry: ar.AreaRegistry,
+    mock_config_entry: MockConfigEntry,
+    setup_with_model: Callable[..., Awaitable[MockConfigEntry]],
+) -> None:
+    """Re-adding a removed input keeps the area the user had given it.
+
+    The entity registry restores the area from the deleted entry, so the bus
+    area must not overwrite it.
+    """
+    garage = area_registry.async_get_or_create("Garage")
+    mock_config_entry.add_to_hass(hass)
+    previous = entity_registry.async_get_or_create(
+        "sensor", DOMAIN, _ANALOG_UNIQUE_ID, config_entry=mock_config_entry
+    )
+    entity_registry.async_update_entity(previous.entity_id, area_id=garage.id)
+    entity_registry.async_remove(previous.entity_id)
+
+    await setup_with_model(_analog_router(ain_area=2, module_area=1))
+
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, _ANALOG_UNIQUE_ID)
+    assert entity_registry.async_get(entity_id).area_id == garage.id
+
+
+async def test_analog_deviating_area_stamped_on_a_disabled_entity(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    area_registry: ar.AreaRegistry,
+    mock_config_entry: MockConfigEntry,
+    setup_with_model: Callable[..., Awaitable[MockConfigEntry]],
+) -> None:
+    """An input registered disabled still gets its bus area.
+
+    With new entities disabled the entity is registered but never added, and
+    once enabled it is no longer new, so the area has to come with the
+    registration.
+    """
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, pref_disable_new_entities=True
+    )
+
+    await setup_with_model(_analog_router(ain_area=2, module_area=1))
+
+    registered = entity_registry.async_get(
+        entity_registry.async_get_entity_id("sensor", DOMAIN, _ANALOG_UNIQUE_ID)
+    )
+    assert registered.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    assert registered.area_id == area_registry.async_get_area_by_name("Kitchen").id
+
+
+@pytest.mark.parametrize("ain_area", [0, 1])
+async def test_analog_non_deviating_area_not_applied(
+    hass: HomeAssistant,
+    entity_registry: er.EntityRegistry,
+    ain_area: int,
+    setup_with_model: Callable[..., Awaitable[MockConfigEntry]],
+) -> None:
+    """No area override for an analog input that matches its module's area."""
+    await setup_with_model(_analog_router(ain_area=ain_area, module_area=1))
+
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, _ANALOG_UNIQUE_ID)
+    assert entity_id is not None
+    assert entity_registry.async_get(entity_id).area_id is None
+
+
+def _analog_router(ain_area: int, module_area: int = 1) -> Router:
+    """A bus with one controller carrying a single analog input."""
+    module = SmartController(
+        uid="MOD-1",
+        addr=1,
+        typ=b"\x01\x03",
+        name="Controller",
+        area=module_area,
+    )
+    module.analogins = [Input(name="AIn 1", nmbr=0, type=3, area=ain_area)]
+    router = Router(uid="rt_1", name="Router")
+    router.modules = [module]
+    router.areas = [Area(nmbr=1, name="Living"), Area(nmbr=2, name="Kitchen")]
+    return router

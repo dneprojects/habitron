@@ -196,6 +196,24 @@
       },
       "next_pv_window_end": {
         "default": "mdi:weather-sunset-down"
+      },
+      "module_status": {
+        "default": "mdi:lan-disconnect",
+        "state": {
+          "0": "mdi:lan-check"
+        }
+      },
+      "memory_usage": {
+        "default": "mdi:memory"
+      },
+      "disk_usage": {
+        "default": "mdi:harddisk"
+      },
+      "cpu_load": {
+        "default": "mdi:timer-alert-outline"
+      },
+      "cpu_frequency": {
+        "default": "mdi:clock-fast"
       }
     },
     "switch": {
