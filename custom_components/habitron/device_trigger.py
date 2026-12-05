@@ -18,6 +18,8 @@ from .const import DOMAIN
 
 # Event types renamed for the core button triggers; stored automations keep them.
 _RENAMED_TYPES = {"long_press": "long_press_start"}
+# Core button triggers cover these; stored automations keep firing.
+_NOT_OFFERED = frozenset({"inactive", "finger", "single_press", "long_press_end"})
 
 # Use dynamic string validation instead of hardcoded types
 TRIGGER_SCHEMA = DEVICE_TRIGGER_BASE_SCHEMA.extend(
@@ -56,7 +58,7 @@ async def async_get_triggers(
                     "type": evt_type,
                 }
                 for evt_type in event_types
-                if evt_type not in ("inactive", "finger")
+                if evt_type not in _NOT_OFFERED
             ]
         )
 

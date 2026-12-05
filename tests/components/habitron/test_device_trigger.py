@@ -20,8 +20,10 @@ async def test_get_triggers_no_event_entities(hass: HomeAssistant) -> None:
     assert triggers == []
 
 
-async def test_get_triggers_filters_inactive_and_finger(hass: HomeAssistant) -> None:
-    """``inactive`` and ``finger`` event types are excluded from triggers."""
+async def test_get_triggers_offers_only_types_core_does_not_cover(
+    hass: HomeAssistant,
+) -> None:
+    """Types the core button triggers cover, and internal ones, are not offered."""
     reg = er.async_get(hass)
     entry = MockConfigEntry(domain=DOMAIN)
     entry.add_to_hass(hass)
@@ -38,13 +40,20 @@ async def test_get_triggers_filters_inactive_and_finger(hass: HomeAssistant) -> 
         unique_id="test-event-1",
         device_id=device.id,
         capabilities={
-            "event_types": ["single_press", "long_press_start", "inactive", "finger"]
+            "event_types": [
+                "single_press",
+                "long_press_start",
+                "long_press_end",
+                "inactive",
+                "finger",
+                "left_thumb",
+            ]
         },
     )
 
     triggers = await async_get_triggers(hass, device.id)
     types = sorted(t["type"] for t in triggers)
-    assert types == ["long_press_start", "single_press"]
+    assert types == ["left_thumb", "long_press_start"]
 
 
 async def test_attach_trigger_fires_on_matching_state_change(
