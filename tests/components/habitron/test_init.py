@@ -166,13 +166,12 @@ async def test_unload_entry(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
 ) -> None:
-    """Unloading the last entry tears down state and removes services."""
+    """Unloading the last entry tears down state; the actions stay registered."""
     entry = setup_integration
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
-    # Services are domain-global and removed only when the last entry is gone.
-    assert not hass.services.has_service(DOMAIN, SERVICE_HUB_RESTART)
+    assert hass.services.has_service(DOMAIN, SERVICE_HUB_RESTART)
 
 
 async def test_services_kept_while_other_entry_loaded(

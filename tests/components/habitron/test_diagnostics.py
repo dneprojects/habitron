@@ -171,3 +171,24 @@ async def test_config_entry_diagnostics_over_real_setup(
     assert info["router"]["module_count"] == 1
     assert info["modules"][0]["uid"] == "MOD-1"
     assert info["modules"][0]["type"] == "0104"
+
+
+async def test_ids_derived_from_the_hub_uid_are_redacted(hass: HomeAssistant) -> None:
+    """Router and fallback module ids embed the hub's LAN MAC; it is redacted."""
+    router = Router(uid=f"rt_{MOCK_UID}", name=f"Router {MOCK_UID}")
+    router.modules = [_module(uid=f"{MOCK_UID}5")]
+    entry = _entry(hass, router)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"rt_{MOCK_UID}")},
+        name=f"Router {MOCK_UID}",
+    )
+
+    entry_info = await async_get_config_entry_diagnostics(hass, entry)
+    device_info = await async_get_device_diagnostics(hass, entry, device)
+
+    assert MOCK_UID not in repr(entry_info)
+    assert MOCK_UID not in repr(device_info)
+    assert entry_info["router"]["uid"] == "rt_**REDACTED**"
+    assert entry_info["modules"][0]["uid"] == "**REDACTED**5"
+    assert device_info["target"]["kind"] == "router"

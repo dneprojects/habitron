@@ -30,7 +30,7 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
@@ -392,7 +392,7 @@ async def test_unload(hass: HomeAssistant, sea_entry: MockConfigEntry) -> None:
 async def test_hubs_ignore_the_sea_entry(
     hass: HomeAssistant, setup_integration: MockConfigEntry, sea_entry: MockConfigEntry
 ) -> None:
-    """Hub services skip the SEA entry; they end with the last hub."""
+    """Hub services skip the SEA entry; without a hub they say so."""
     await hass.services.async_call(
         DOMAIN,
         "update_entity",
@@ -409,7 +409,9 @@ async def test_hubs_ignore_the_sea_entry(
 
     assert await hass.config_entries.async_unload(setup_integration.entry_id)
     await hass.async_block_till_done()
-    assert not hass.services.has_service(DOMAIN, "update_entity")
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(DOMAIN, "hub_restart", {}, blocking=True)
+    assert err.value.translation_key == "no_hub_loaded"
     assert sea_entry.state is ConfigEntryState.LOADED
 
 

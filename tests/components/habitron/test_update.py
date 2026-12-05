@@ -1,5 +1,7 @@
 """Tests for the Habitron update platform (habitron_client v2 model)."""
 
+from collections.abc import Awaitable, Callable
+from datetime import timedelta
 import hashlib
 import logging
 from pathlib import Path
@@ -7,10 +9,12 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import web
-from habitron_client import Module, Router
+from habitron_client import HabitronTimeoutError, Module, Router
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.typing import ClientSessionGenerator
 
+from custom_components.habitron.const import DOMAIN
 from custom_components.habitron.coordinator import HbtnCoordinator
 from custom_components.habitron.update import (
     _TOUCH_APP_ENTITIES,
@@ -21,8 +25,17 @@ from custom_components.habitron.update import (
     async_setup_entry,
 )
 from homeassistant.components.http import KEY_HASS
+from homeassistant.components.http.auth import async_sign_path
+from homeassistant.components.update import (
+    ATTR_IN_PROGRESS,
+    ATTR_INSTALLED_VERSION,
+    ATTR_LATEST_VERSION,
+    SERVICE_INSTALL,
+)
+from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
 
@@ -63,26 +76,82 @@ def test_module_update_reflects_coordinator_versions() -> None:
     assert entity.latest_version == "1.3.0"
 
 
-async def test_module_update_install_module() -> None:
-    """Installing a module firmware calls update_firmware with the module addr."""
-    coord = _fw_coord()
-    entity = HbtnModuleUpdate(_module(), coord, 0)
-    entity.async_write_ha_state = MagicMock()
-    with patch("custom_components.habitron.update.sleep", new=AsyncMock()):
-        await entity.async_install("1.3.0", backup=False)
-    coord.status.update_firmware.assert_awaited_with(5)
-    assert entity.installed_version == "1.3.0"
+_ROUTER_UPDATE_UID = "rt_1_firmware_update"
 
 
-async def test_module_update_install_router() -> None:
-    """Installing router firmware targets the router id."""
-    coord = _fw_coord()
-    router = Router(uid="ROUTER-1", version="2.0.0")
-    entity = HbtnModuleUpdate(router, coord, 0)
-    entity.async_write_ha_state = MagicMock()
-    with patch("custom_components.habitron.update.sleep", new=AsyncMock()):
-        await entity.async_install("2.1.0", backup=False)
-    coord.status.update_firmware.assert_awaited_with(0)
+async def _router_update_entity(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> str:
+    """Set up a hub whose router firmware 1.2.0 can be updated to 1.3.0."""
+    await real_setup(Router(uid="rt_1", version="1.2.0"))
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "update", DOMAIN, _ROUTER_UPDATE_UID
+    )
+    assert entity_id is not None
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.2.0"
+    assert state.attributes[ATTR_LATEST_VERSION] == "1.3.0"
+    return entity_id
+
+
+async def test_module_update_install_reads_the_new_version(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """Installing flashes the router and shows the version it reads back."""
+    with (
+        patch.object(
+            HbtnCoordinator,
+            "handle_firmware",
+            AsyncMock(side_effect=[b"1.2.0\n1.3.0", b"1.3.0\n1.3.0"]),
+        ),
+        patch.object(
+            HbtnCoordinator, "update_firmware", AsyncMock(return_value=b"")
+        ) as update_firmware,
+    ):
+        entity_id = await _router_update_entity(hass, real_setup)
+        await hass.services.async_call(
+            "update", SERVICE_INSTALL, {ATTR_ENTITY_ID: entity_id}, blocking=True
+        )
+
+    update_firmware.assert_awaited_once_with(0)
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.3.0"
+    assert state.attributes[ATTR_IN_PROGRESS] is False
+
+
+async def test_module_update_install_failure(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """A failed flash raises a translated error and keeps the installed version."""
+    with (
+        patch.object(
+            HbtnCoordinator,
+            "handle_firmware",
+            AsyncMock(return_value=b"1.2.0\n1.3.0"),
+        ) as handle_firmware,
+        patch.object(
+            HbtnCoordinator,
+            "update_firmware",
+            AsyncMock(side_effect=HabitronTimeoutError("no answer")),
+        ),
+    ):
+        entity_id = await _router_update_entity(hass, real_setup)
+        with pytest.raises(HomeAssistantError) as err:
+            await hass.services.async_call(
+                "update", SERVICE_INSTALL, {ATTR_ENTITY_ID: entity_id}, blocking=True
+            )
+
+    assert err.value.translation_key == "command_failed"
+    handle_firmware.assert_awaited_once()
+    state = hass.states.get(entity_id)
+    assert state is not None
+    assert state.attributes[ATTR_INSTALLED_VERSION] == "1.2.0"
+    assert state.attributes[ATTR_IN_PROGRESS] is False
 
 
 # ---------------------------------------------------------------------------
@@ -105,7 +174,7 @@ def test_sctouch_app_update_defaults() -> None:
     module = Module(uid="MOD-T", addr=4, typ=b"\x01\x04", name="Touch")
     entity = SCTouchAppUpdate(module, _hub_coord())
     assert entity.unique_id == "MOD-T_app_update"
-    assert entity.installed_version == "0.0.0"
+    assert entity.installed_version is None
     assert "Latest APK version" in (entity.release_notes() or "")
 
 
@@ -144,18 +213,19 @@ async def test_sctouch_app_install_sends_absolute_url(
     entity._attr_latest_version = "1.3.0"
     entity._latest_apk_filename = "sctouch_v1.3.0.apk"
 
+    assert await async_setup_component(hass, "http", {})
     with patch(
         "custom_components.habitron.update.get_url",
         return_value="http://ha.local:8123",
     ):
-        await entity.async_install("1.3.0", backup=False)
+        await entity.async_install(None, backup=False)
 
     provider.async_send_json_message.assert_awaited_once()
     _stream, message = provider.async_send_json_message.await_args.args
     payload = message["payload"]
-    assert (
-        payload["url"]
-        == "http://ha.local:8123/habitron-firmware/MOD-T/sctouch_v1.3.0.apk"
+    # Signed, so the panel downloads without a token header.
+    assert payload["url"].startswith(
+        "http://ha.local:8123/habitron-firmware/MOD-T/sctouch_v1.3.0.apk?authSig="
     )
     assert payload["checksum"] == expected_checksum
 
@@ -266,6 +336,24 @@ async def _serving_entity(hass: HomeAssistant, firmware_dir: Path) -> SCTouchApp
     return entity
 
 
+def _signed(hass: HomeAssistant, path: str) -> str:
+    """Sign a download path the way the install hands it to the panel."""
+    return async_sign_path(hass, path, timedelta(minutes=5), use_content_user=True)
+
+
+async def test_download_needs_a_signed_url(
+    hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator, tmp_path: Path
+) -> None:
+    """Without a signature or token the APK is not served."""
+    (tmp_path / "sctouch_v1.4.8.apk").write_bytes(b"apk")
+    await _serving_entity(hass, tmp_path)
+
+    client = await hass_client_no_auth()
+    resp = await client.get("/habitron-firmware/MOD-T/sctouch_v1.4.8.apk")
+
+    assert resp.status == 401
+
+
 async def test_download_follows_a_changed_firmware_directory(
     hass: HomeAssistant, hass_client_no_auth: ClientSessionGenerator, tmp_path: Path
 ) -> None:
@@ -285,7 +373,9 @@ async def test_download_follows_a_changed_firmware_directory(
     entity.firmware_dir = new_dir
 
     client = await hass_client_no_auth()
-    resp = await client.get("/habitron-firmware/MOD-T/sctouch_v1.4.8.apk")
+    resp = await client.get(
+        _signed(hass, "/habitron-firmware/MOD-T/sctouch_v1.4.8.apk")
+    )
 
     assert resp.status == 200
     assert await resp.read() == b"apk-1.4.8"
@@ -314,7 +404,7 @@ async def test_download_serves_only_touch_apks_of_known_panels(
     await _serving_entity(hass, firmware_dir)
 
     client = await hass_client_no_auth()
-    resp = await client.get(path)
+    resp = await client.get(_signed(hass, path))
 
     assert resp.status == 404
 
@@ -339,9 +429,9 @@ async def test_download_never_leaves_the_firmware_directory(
     await _serving_entity(hass, firmware_dir)
 
     client = await hass_client_no_auth()
-    resp = await client.get(path)
+    resp = await client.get(_signed(hass, path))
 
-    assert resp.status in (400, 404)
+    assert resp.status in (400, 401, 404)
 
 
 @pytest.mark.parametrize(
@@ -377,7 +467,9 @@ async def test_removed_entity_is_no_longer_served(
     await entity.async_will_remove_from_hass()
 
     client = await hass_client_no_auth()
-    resp = await client.get("/habitron-firmware/MOD-T/sctouch_v1.4.8.apk")
+    resp = await client.get(
+        _signed(hass, "/habitron-firmware/MOD-T/sctouch_v1.4.8.apk")
+    )
     assert resp.status == 404
     assert "MOD-T" not in hass.data[_TOUCH_APP_ENTITIES]
 

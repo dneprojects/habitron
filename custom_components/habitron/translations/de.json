@@ -532,7 +532,7 @@
       "fields": {
         "mod_nmbr": {
           "name": "Modul-Nummer",
-          "description": "Habitron Modul-Adresse, Standard 0xFF für alle."
+          "description": "Modul-Adresse 1–64. Leer lassen, um alle Module neu zu starten."
         },
         "device_id": {
           "name": "Gerät",
@@ -612,6 +612,14 @@
           "name": "Event-Arg 5",
           "description": "Fünftes Event-Argument (optional)."
         }
+      }
+    }
+  },
+  "selector": {
+    "sc_system_command": {
+      "options": {
+        "restart": "Neustart (neu verbinden)",
+        "factory_reset": "Werkseinstellungen (Daten löschen)"
       }
     }
   },
@@ -734,13 +742,22 @@
               "ignore": "Meldung ignorieren"
             }
           },
+          "confirm_power_cycle_alone": {
+            "title": "Spannungsreset für Kanal {channel}?",
+            "description": "Modul „{module}“ meldet einen Kommunikations-Timeout (F1) und ist über den Bus nicht mehr erreichbar – ein Modul-Neustart-Befehl käme dort nicht an. Die einzige verbleibende Fernmaßnahme ist ein Spannungsreset von Router-Kanal {channel}.\n\nAn diesem Kanal ist kein weiteres Modul bekannt; ein gekoppeltes Kanalpaar wird ebenfalls zurückgesetzt. Wähle „Kanal spannungsfrei schalten“, um ihn ab- und wieder einzuschalten, oder „Ignorieren“, um die Meldung auszublenden.",
+            "menu_options": {
+              "power_cycle": "Kanal spannungsfrei schalten",
+              "ignore": "Meldung ignorieren"
+            }
+          },
           "room_controller_unreachable": {
             "title": "Raumcontroller {module} ist nicht erreichbar",
             "description": "Der Raumcontroller „{module}“ meldet einen Kommunikations-Timeout (F1) und ist über den Bus nicht mehr erreichbar:\n\n{faults}\n\nArbeitet der Controller ansonsten normal, kann es sich um eine kurzzeitige Bus-Störung handeln – prüfe bei anhaltendem Fehler die Bus-Verkabelung und den Stecker des Moduls. Mit „Absenden“ wird diese Meldung ignoriert; sie erscheint für diesen Fehler erst wieder, wenn du sie in der Reparaturliste erneut einblendest."
           }
         },
         "abort": {
-          "module_unavailable": "Das Modul ist nicht mehr verfügbar (der Hub wurde entladen oder das Modul entfernt). Die Meldung wird entfernt.",
+          "module_unavailable": "Das Modul ist nicht verfügbar: Sein Hub ist nicht geladen oder das Modul wurde entfernt.",
+          "command_failed": "Befehl an den Smart Hub fehlgeschlagen: {error}",
           "channel_unknown": "Das Modul konnte keinem Router-Kanal zugeordnet werden, daher ist ein Spannungsreset nicht möglich. Führe den Spannungsreset ggf. manuell am SmartHub durch.",
           "ignored": "Meldung ignoriert. Du kannst sie in der Reparaturliste wieder einblenden."
         }

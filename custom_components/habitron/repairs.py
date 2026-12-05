@@ -19,7 +19,15 @@ The flow always re-reads the live model, so a fault that cleared (or changed)
 between raising the issue and opening the flow is handled correctly.
 """
 
-from habitron_client import Module, Router, SmartController, decode_module_faults
+from collections.abc import Awaitable
+
+from habitron_client import (
+    HabitronError,
+    Module,
+    Router,
+    SmartController,
+    decode_module_faults,
+)
 import probatio
 
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
@@ -84,6 +92,12 @@ def _format_faults(mask: int) -> str:
     )
 
 
+def _module_gone(hass: HomeAssistant, data: dict[str, str] | None) -> bool:
+    """Whether the issue's entry was deleted or its loaded hub lacks the module."""
+    entry = hass.config_entries.async_get_entry((data or {}).get("entry_id", ""))
+    return entry is None or entry.state is ConfigEntryState.LOADED
+
+
 class ModuleFaultRepairFlow(RepairsFlow):
     """Confirm-and-recover flow for a module's operate-mode fault."""
 
@@ -92,14 +106,29 @@ class ModuleFaultRepairFlow(RepairsFlow):
         self._issue_id = issue_id
         self._data = data
 
+    def _abort_unavailable(self) -> RepairsFlowResult:
+        """Abort; drop the issue unless the hub is only unloaded."""
+        if _module_gone(self.hass, self._data):
+            ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
+        return self.async_abort(reason="module_unavailable")
+
+    async def _async_run(self, command: Awaitable[None]) -> RepairsFlowResult:
+        """Run a bus command and complete the flow, or abort on a failure."""
+        try:
+            await command
+        except HabitronError as err:
+            return self.async_abort(
+                reason="command_failed", description_placeholders={"error": str(err)}
+            )
+        return self.async_create_entry(title="", data={})
+
     async def async_step_init(
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:
         """Pick the recovery step from the module's current fault mask."""
         resolved = _resolve_module(self.hass, self._data)
         if resolved is None:
-            # Hub unloaded or module gone — nothing left to repair.
-            return self.async_abort(reason="module_unavailable")
+            return self._abort_unavailable()
         _, module = resolved
         mask = module.health.value
         if mask == 0:
@@ -119,7 +148,7 @@ class ModuleFaultRepairFlow(RepairsFlow):
         """Offer a restart (or ignore) for a reachable, faulty module."""
         resolved = _resolve_module(self.hass, self._data)
         if resolved is None:
-            return self.async_abort(reason="module_unavailable")
+            return self._abort_unavailable()
         _, module = resolved
         return self.async_show_menu(
             step_id="confirm_restart",
@@ -136,10 +165,9 @@ class ModuleFaultRepairFlow(RepairsFlow):
         """Restart the module (chosen from the confirm_restart menu)."""
         resolved = _resolve_module(self.hass, self._data)
         if resolved is None:
-            return self.async_abort(reason="module_unavailable")
+            return self._abort_unavailable()
         coordinator, module = resolved
-        await coordinator.client.module_restart(module.addr)
-        return self.async_create_entry(title="", data={})
+        return await self._async_run(coordinator.client.module_restart(module.addr))
 
     async def async_step_confirm_power_cycle(
         self, user_input: dict[str, str] | None = None
@@ -147,24 +175,25 @@ class ModuleFaultRepairFlow(RepairsFlow):
         """Offer a channel power cycle (or ignore) for an unreachable module (F1)."""
         resolved = _resolve_module(self.hass, self._data)
         if resolved is None:
-            return self.async_abort(reason="module_unavailable")
+            return self._abort_unavailable()
         coordinator, module = resolved
         channel, peers = _channel_and_peers(coordinator.router, module)
         if channel is None:
             # Module not mapped to a channel — cannot power cycle.
             return self.async_abort(reason="channel_unknown")
-        others = (
-            "\n".join(f"- {name}" for name in peers)
-            if peers
-            else "- (keine weiteren / none)"
-        )
+        placeholders = {"module": module.name, "channel": str(channel)}
+        if not peers:
+            return self.async_show_menu(
+                step_id="confirm_power_cycle_alone",
+                menu_options=["power_cycle", "ignore"],
+                description_placeholders=placeholders,
+            )
         return self.async_show_menu(
             step_id="confirm_power_cycle",
             menu_options=["power_cycle", "ignore"],
             description_placeholders={
-                "module": module.name,
-                "channel": str(channel),
-                "others": others,
+                **placeholders,
+                "others": "\n".join(f"- {name}" for name in peers),
             },
         )
 
@@ -174,13 +203,12 @@ class ModuleFaultRepairFlow(RepairsFlow):
         """Power-cycle the module's router channel (chosen from the menu)."""
         resolved = _resolve_module(self.hass, self._data)
         if resolved is None:
-            return self.async_abort(reason="module_unavailable")
+            return self._abort_unavailable()
         coordinator, module = resolved
         channel, _ = _channel_and_peers(coordinator.router, module)
         if channel is None:
             return self.async_abort(reason="channel_unknown")
-        await coordinator.client.power_cycle_channel(channel)
-        return self.async_create_entry(title="", data={})
+        return await self._async_run(coordinator.client.power_cycle_channel(channel))
 
     async def async_step_room_controller_unreachable(
         self, user_input: dict[str, str] | None = None
@@ -188,7 +216,7 @@ class ModuleFaultRepairFlow(RepairsFlow):
         """Show an unreachable room controller's fault and offer to ignore it."""
         resolved = _resolve_module(self.hass, self._data)
         if resolved is None:
-            return self.async_abort(reason="module_unavailable")
+            return self._abort_unavailable()
         _, module = resolved
         if user_input is not None:
             return await self.async_step_ignore()

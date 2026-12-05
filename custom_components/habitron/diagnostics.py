@@ -21,6 +21,17 @@ REDACT_KEYS = {
 }
 
 
+def _scrub_uid(data: Any, uid: str) -> Any:
+    """Redact the hub uid (its LAN MAC) where router and module ids embed it."""
+    if isinstance(data, str):
+        return data.replace(uid, REDACTED)
+    if isinstance(data, dict):
+        return {key: _scrub_uid(value, uid) for key, value in data.items()}
+    if isinstance(data, list):
+        return [_scrub_uid(value, uid) for value in data]
+    return data
+
+
 def _module_summary(module: Any) -> dict[str, Any]:
     """Return a JSON-friendly snapshot of a single Habitron module."""
     return {
@@ -70,7 +81,7 @@ async def async_get_config_entry_diagnostics(
     coordinator = entry.runtime_data
     router = coordinator.router
 
-    return {
+    data = {
         "config_entry": {
             "data": async_redact_data(dict(entry.data), REDACT_KEYS),
             "options": async_redact_data(dict(entry.options), REDACT_KEYS),
@@ -106,6 +117,7 @@ async def async_get_config_entry_diagnostics(
         },
         "modules": [_module_summary(m) for m in router.modules],
     }
+    return _scrub_uid(data, coordinator.uid) if coordinator.uid else data
 
 
 async def async_get_device_diagnostics(
@@ -144,10 +156,11 @@ async def async_get_device_diagnostics(
                 target = {"kind": "module", "summary": _module_summary(module)}
                 break
 
-    return {
+    data = {
         "device_identifier": target_uid,
         "device_name": device.name,
         "device_model": device.model,
         "device_sw_version": device.sw_version,
         "target": target,
     }
+    return _scrub_uid(data, coordinator.uid) if coordinator.uid else data

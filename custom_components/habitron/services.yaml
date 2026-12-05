@@ -99,11 +99,10 @@ sc_system_command:
       default: restart
       selector:
         select:
+          translation_key: sc_system_command
           options:
-            - label: Soft Restart (Reconnect)
-              value: restart
-            - label: Factory Reset (Clear Data)
-              value: factory_reset
+            - restart
+            - factory_reset
     new_ip:
       required: false
       selector:

@@ -1,16 +1,21 @@
 """Service registration for the Habitron integration."""
 
 from collections.abc import Callable, Coroutine
+from functools import wraps
 import logging
 from typing import TYPE_CHECKING, Any
 
+from habitron_client import HabitronError
 import probatio
 
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.service import async_extract_config_entry_ids
+from homeassistant.helpers.service import (
+    async_extract_config_entry_ids,
+    async_register_admin_service,
+)
 
 from .const import (
     DOMAIN,
@@ -48,10 +53,9 @@ _HUB_TARGET_SCHEMA = probatio.Schema({probatio.Optional(ATTR_DEVICE_ID): str})
 _MOD_RESTART_SCHEMA = probatio.Schema(
     {
         probatio.Optional(ATTR_DEVICE_ID): str,
-        # Module addresses are 1..64; reject anything outside (e.g. 65) instead
-        # of forwarding an invalid bus address.
-        probatio.Optional(RESTART_KEY_NMBR, default=1): probatio.All(
-            int, probatio.Range(min=1, max=64)
+        # A module address 1..64, or RESTART_ALL for every module.
+        probatio.Optional(RESTART_KEY_NMBR, default=RESTART_ALL): probatio.Any(
+            probatio.All(int, probatio.Range(min=1, max=64)), RESTART_ALL
         ),
     }
 )
@@ -79,10 +83,32 @@ _UPDATE_ENTITY_SCHEMA = probatio.Schema(
 _SC_SYSTEM_COMMAND_SCHEMA = probatio.Schema(
     {
         probatio.Required("target_device"): probatio.Any(str, list),
-        probatio.Optional("command", default="restart"): str,
+        probatio.Optional("command", default="restart"): probatio.In(
+            ["restart", "factory_reset"]
+        ),
         probatio.Optional("new_ip"): str,
     }
 )
+
+
+_ServiceHandler = Callable[[ServiceCall], Coroutine[Any, Any, None]]
+
+
+def _translate_errors(handler: _ServiceHandler) -> _ServiceHandler:
+    """Raise library errors of a service action as a translated error."""
+
+    @wraps(handler)
+    async def wrapper(call: ServiceCall) -> None:
+        try:
+            await handler(call)
+        except HabitronError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+    return wrapper
 
 
 async def _targeted_hubs(call: ServiceCall) -> list[HbtnCoordinator]:
@@ -112,25 +138,29 @@ async def _targeted_hubs(call: ServiceCall) -> list[HbtnCoordinator]:
     return hubs
 
 
+@_translate_errors
 async def _async_restart_hub(call: ServiceCall) -> None:
     """Trigger a soft restart of the targeted SmartHub(s)."""
     for hub in await _targeted_hubs(call):
         await hub.client.hub_restart()
 
 
+@_translate_errors
 async def _async_reboot_hub(call: ServiceCall) -> None:
     """Trigger a reboot of the targeted SmartHub(s)."""
     for hub in await _targeted_hubs(call):
         await hub.client.hub_reboot()
 
 
+@_translate_errors
 async def _async_restart_module(call: ServiceCall) -> None:
-    """Restart a single Habitron module."""
-    mod_nmbr = call.data.get(RESTART_KEY_NMBR, RESTART_ALL)
+    """Restart one Habitron module, or all of them."""
+    mod_nmbr = call.data[RESTART_KEY_NMBR]
     for hub in await _targeted_hubs(call):
         await hub.client.module_restart(mod_nmbr)
 
 
+@_translate_errors
 async def _async_restart_router(call: ServiceCall) -> None:
     """Restart the router of the targeted hub(s)."""
     for hub in await _targeted_hubs(call):
@@ -235,8 +265,6 @@ async def _async_sc_system_command(call: ServiceCall) -> None:
             )
 
 
-_ServiceHandler = Callable[[ServiceCall], Coroutine[Any, Any, None]]
-
 _SERVICE_REGISTRY: tuple[tuple[str, _ServiceHandler, probatio.Schema], ...] = (
     (SERVICE_HUB_RESTART, _async_restart_hub, _HUB_TARGET_SCHEMA),
     (SERVICE_HUB_REBOOT, _async_reboot_hub, _HUB_TARGET_SCHEMA),
@@ -253,22 +281,6 @@ _SERVICE_REGISTRY: tuple[tuple[str, _ServiceHandler, probatio.Schema], ...] = (
 
 @callback
 def async_setup_services(hass: HomeAssistant) -> None:
-    """Register every Habitron domain service. Idempotent.
-
-    Called from ``async_setup_entry``. Subsequent entries skip the
-    registration because the services already exist on the domain.
-    """
-    if hass.services.has_service(DOMAIN, SERVICE_HUB_RESTART):
-        return
+    """Register the Habitron actions; they act on the bus, so admins only."""
     for name, handler, schema in _SERVICE_REGISTRY:
-        hass.services.async_register(DOMAIN, name, handler, schema=schema)
-
-
-@callback
-def async_remove_services(hass: HomeAssistant) -> None:
-    """Remove every Habitron domain service.
-
-    Called from ``async_unload_entry`` when the last hub goes away.
-    """
-    for name, _handler, _schema in _SERVICE_REGISTRY:
-        hass.services.async_remove(DOMAIN, name)
+        async_register_admin_service(hass, DOMAIN, name, handler, schema=schema)

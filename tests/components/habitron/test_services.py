@@ -2,29 +2,32 @@
 
 from collections.abc import Awaitable, Callable
 from functools import partial
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from habitron_client import Module, Router
+from habitron_client import HabitronTimeoutError, Module, Router
+import probatio
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, MockUser
 
 from custom_components.habitron.const import DOMAIN
 from custom_components.habitron.coordinator import HbtnCoordinator
 from custom_components.habitron.services import (
     _async_dispatch_sc_command_for_device,
-    _async_reboot_hub,
-    _async_restart_hub,
-    _async_restart_module,
-    _async_restart_router,
     _async_sc_system_command,
     _async_update_entity,
 )
 from custom_components.habitron.ws_provider import HabitronWebRTCProvider
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+)
 from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 
-_TARGETED = "custom_components.habitron.services._targeted_hubs"
+from .const import MOCK_HOST
 
 
 def _hub(host: str = "1.2.3.4") -> MagicMock:
@@ -61,29 +64,140 @@ def _call(hass: MagicMock, data: dict) -> MagicMock:
     return call
 
 
-# ---------------------------------------------------------------------------
-# restart / save services (hub resolved via _targeted_hubs)
-# ---------------------------------------------------------------------------
+_HUB_ACTIONS = ("hub_restart", "hub_reboot", "mod_restart", "rtr_restart")
+_UPDATE_ENTITY_DATA = {
+    "hub_uid": MOCK_HOST,
+    "mod_nmbr": 2,
+    "evnt_type": 1,
+    "evnt_arg1": 3,
+    "evnt_arg2": 1,
+}
 
 
-async def test_restart_and_reboot_hub() -> None:
-    """Hub restart/reboot forward to the client of the targeted hub."""
-    hub = _hub()
-    with patch(_TARGETED, AsyncMock(return_value=[hub])):
-        await _async_restart_hub(_call(_hass([_entry(hub)]), {}))
-        hub.client.hub_restart.assert_awaited()
-        await _async_reboot_hub(_call(_hass([_entry(hub)]), {}))
-        hub.client.hub_reboot.assert_awaited()
+@pytest.mark.parametrize(
+    ("service", "data", "method", "args"),
+    [
+        pytest.param("hub_restart", {}, "hub_restart", (), id="hub_restart"),
+        pytest.param("hub_reboot", {}, "hub_reboot", (), id="hub_reboot"),
+        pytest.param("mod_restart", {}, "module_restart", (0xFF,), id="all_modules"),
+        pytest.param(
+            "mod_restart", {"mod_nmbr": 5}, "module_restart", (5,), id="one_module"
+        ),
+        pytest.param("rtr_restart", {}, "module_restart", (0,), id="router"),
+    ],
+)
+async def test_hub_actions_reach_the_bus(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+    service: str,
+    data: dict[str, Any],
+    method: str,
+    args: tuple[int, ...],
+) -> None:
+    """A hub action sends its command to the single loaded hub."""
+    _entry, client = await real_setup(Router(uid="rt_1"))
+
+    await hass.services.async_call(DOMAIN, service, data, blocking=True)
+
+    getattr(client, method).assert_awaited_once_with(*args)
 
 
-async def test_restart_module_and_router() -> None:
-    """Module restart adds 100 to the address; router restart targets 0."""
-    hub = _hub()
-    with patch(_TARGETED, AsyncMock(return_value=[hub])):
-        await _async_restart_module(_call(_hass([_entry(hub)]), {"mod_nmbr": 5}))
-        hub.client.module_restart.assert_awaited_with(5)
-        await _async_restart_router(_call(_hass([_entry(hub)]), {}))
-        hub.client.module_restart.assert_awaited_with(0)
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        pytest.param("mod_restart", {"mod_nmbr": 0}, id="module_zero"),
+        pytest.param("mod_restart", {"mod_nmbr": 65}, id="module_65"),
+        pytest.param(
+            "sc_system_command",
+            {"target_device": "x", "command": "format_disk"},
+            id="unknown_command",
+        ),
+    ],
+)
+async def test_invalid_action_data_is_rejected(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+    service: str,
+    data: dict[str, Any],
+) -> None:
+    """The schemas refuse bus addresses and commands that do not exist."""
+    _entry, client = await real_setup(Router(uid="rt_1"))
+
+    with pytest.raises(probatio.Invalid):
+        await hass.services.async_call(DOMAIN, service, data, blocking=True)
+    client.module_restart.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("service", "data"),
+    [
+        *((service, {}) for service in _HUB_ACTIONS),
+        ("update_entity", _UPDATE_ENTITY_DATA),
+        ("sc_system_command", {"target_device": "x"}),
+    ],
+)
+async def test_actions_require_an_admin(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+    hass_read_only_user: MockUser,
+    service: str,
+    data: dict[str, Any],
+) -> None:
+    """A non-admin user cannot act on the bus."""
+    _entry, client = await real_setup(Router(uid="rt_1"))
+
+    with pytest.raises(Unauthorized):
+        await hass.services.async_call(
+            DOMAIN,
+            service,
+            data,
+            blocking=True,
+            context=Context(user_id=hass_read_only_user.id),
+        )
+    client.hub_restart.assert_not_awaited()
+    client.module_restart.assert_not_awaited()
+
+
+async def test_library_errors_are_translated(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """A failing bus command raises a translated error."""
+    _entry, client = await real_setup(Router(uid="rt_1"))
+    client.hub_reboot.side_effect = HabitronTimeoutError("no answer")
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(DOMAIN, "hub_reboot", {}, blocking=True)
+
+    assert err.value.translation_key == "command_failed"
+    assert err.value.translation_placeholders == {"error": "no answer"}
+
+
+@pytest.mark.usefixtures("setup_homeassistant")
+async def test_actions_exist_without_a_loaded_hub(hass: HomeAssistant) -> None:
+    """The actions are registered at startup; without a hub they say so."""
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    assert set(hass.services.async_services_for_domain(DOMAIN)) == {
+        *_HUB_ACTIONS,
+        "update_entity",
+        "sc_system_command",
+    }
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(DOMAIN, "hub_restart", {}, blocking=True)
+    assert err.value.translation_key == "no_hub_loaded"
+
+
+async def test_actions_stay_after_the_last_hub_unloads(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """Unloading the last hub keeps the actions registered."""
+    entry, _client = await real_setup(Router(uid="rt_1"))
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    assert hass.services.has_service(DOMAIN, "hub_restart")
 
 
 async def test_update_entity_matches_host() -> None:

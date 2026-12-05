@@ -870,6 +870,11 @@ class HbtnFirmwareCoordinator(DataUpdateCoordinator[dict[str, tuple[str, str]]])
             await self._read_target(target)
         return self.data
 
+    async def async_read_target(self, target: Router | Module) -> None:
+        """Read one target's firmware now, e.g. right after flashing it."""
+        await self._read_target(target)
+        self.async_update_listeners()
+
     async def _read_target(self, target: Router | Module) -> None:
         """Read installed/latest firmware for a single target into data."""
         # The router answers as address 0; a module by its own bus address.
