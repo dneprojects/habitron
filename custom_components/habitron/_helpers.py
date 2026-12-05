@@ -4,7 +4,7 @@
   Habitron entity: it links to the module device and binds a model member's
   change listener to ``async_write_ha_state`` (the v2 ``habitron_client`` model
   fires per-member listeners instead of the old descriptor callbacks).
-* ``HbtnAreaMixin`` / ``deviating_area_id`` stamp an entity's deviating HA area
+* ``HbtnAreaMixin`` / ``async_deviating_area`` stamp an entity's deviating HA area
   (derived from the bus-side area index / module / router area names) once, at
   first creation, from ``async_added_to_hass``.
 * ``hbtn_device_info`` builds the ``DeviceInfo`` dict linking an entity to its
@@ -60,20 +60,6 @@ def async_subscribe_member(
     """Listen to ``member`` until ``entity`` is removed."""
     member.add_listener(listener)
     entity.async_on_remove(partial(member.remove_listener, listener))
-
-
-def deviating_area_id(
-    area_index: int, area_member: int, area_ids: dict[int, str]
-) -> str | None:
-    """Return the HA area id an entity deviates into, or ``None``.
-
-    ``area_index`` is the bus-side area number. It is a real deviation only when
-    it is known and differs from the module's own ``area_member``; otherwise the
-    entity inherits the device area (``None``).
-    """
-    if area_index in (0, area_member) or area_index not in area_ids:
-        return None
-    return area_ids[area_index]
 
 
 @callback

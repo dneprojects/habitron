@@ -10,7 +10,6 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -18,8 +17,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import (
     HbtnAreaMixin,
+    async_deviating_area,
+    async_known_unique_ids,
     async_subscribe_member,
-    deviating_area_id,
     hbtn_device_info,
 )
 from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, SIGNAL_SATELLITE_LISTENING
@@ -46,14 +46,8 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     hbtn_rt = coordinator.router
 
-    area_names = {area.nmbr: area.name for area in hbtn_rt.areas}
     # Stamp a deviating area only on first creation, so user moves survive reloads.
-    known_unique_ids = {
-        registered.unique_id
-        for registered in er.async_entries_for_config_entry(
-            er.async_get(hass), entry.entry_id
-        )
-    }
+    known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
 
     new_devices: list[BinarySensorEntity] = []
     for hbt_module in hbtn_rt.modules:
@@ -63,13 +57,11 @@ async def async_setup_entry(
                     mod_input, hbt_module, coordinator, len(new_devices)
                 )
                 if switch.unique_id not in known_unique_ids:
-                    # Resolved only here, so a deleted area is not recreated on reload.
-                    if area_name := deviating_area_id(
-                        mod_input.area, hbt_module.area, area_names
-                    ):
-                        switch.set_initial_area(
-                            ar.async_get(hass).async_get_or_create(area_name).id
+                    switch.set_initial_area(
+                        async_deviating_area(
+                            hass, hbtn_rt, mod_input.area, hbt_module.area
                         )
+                    )
                 new_devices.append(switch)
         for mod_sensor in hbt_module.sensors:
             if mod_sensor.name == "Movement":

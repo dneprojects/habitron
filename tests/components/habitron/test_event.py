@@ -127,9 +127,7 @@ async def test_async_setup_entry_emits_events(hass: HomeAssistant) -> None:
     entry.runtime_data.router = router
 
     added: list = []
-    with patch("custom_components.habitron.event.er.async_get") as mock_get:
-        mock_get.return_value.async_get_entity_id = MagicMock(return_value=None)
-        await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
+    await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
 
     assert any(isinstance(e, InputPressed) for e in added)
     assert any(isinstance(e, FingerDetected) for e in added)
