@@ -40,8 +40,7 @@ async def async_setup_entry(
     """Add covers for passed config_entry in HA."""
     coordinator = entry.runtime_data
     router = coordinator.router
-    # Snapshot before adding so a cover's deviating area is stamped only at
-    # first creation and a reload never overwrites a later user area choice.
+    # Stamp a deviating area only on first creation, so user moves survive reloads.
     known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
 
     new_devices: list[CoverEntity] = []

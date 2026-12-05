@@ -1,20 +1,6 @@
-"""Operate-mode health repairs issues for Habitron modules.
+"""Repair issues mirroring the operate-mode faults of Habitron modules.
 
-The HbtnCoordinator reports per-module operate-mode faults via ``SYS_ERR`` events,
-which the library applies to ``module.health``. For every module we subscribe to
-that member and mirror its state into a repairs issue: an active fault bitmask
-raises (or refreshes) a per-module issue, a cleared mask deletes it. The
-diagnostic ``binary_sensor`` is the live state; this issue is the user-facing
-"needs attention" surface.
-
-The issue is *fixable* — its repair flow (``repairs.py``) offers a recovery
-action: a module restart for most faults, or a coarser channel power cycle when
-the module is unreachable (F1 communication timeout). The issue carries the
-config-entry id and module uid in its ``data`` so the flow can find the live
-module and act on the current fault state.
-
-This lives apart from the entity on purpose — the issue must track faults even
-when the diagnostic entity is disabled.
+Kept apart from the health entity, which may be disabled.
 """
 
 from collections.abc import Callable
@@ -58,11 +44,7 @@ def async_setup_module_health_issues(
     entry: HabitronConfigEntry,
     coordinator: HbtnCoordinator,
 ) -> None:
-    """Mirror each module's health member into a repairs issue.
-
-    Registers one listener per module and an unloader so the subscriptions go
-    away with the config entry.
-    """
+    """Mirror each module's health member into a repairs issue."""
     async_remove_module_issues(
         hass, entry.entry_id, {module.uid for module in coordinator.router.modules}
     )
@@ -80,8 +62,6 @@ def _async_track_module_health(
     def _sync_issue() -> None:
         faults = decode_module_faults(module.health.value)
         if not faults:
-            # arg1 == 0 (or never faulted): clear any standing issue. A delete
-            # for a non-existent issue is a no-op.
             ir.async_delete_issue(hass, DOMAIN, _issue_id(module))
             return
         ir.async_create_issue(

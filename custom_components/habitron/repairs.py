@@ -1,22 +1,7 @@
 """Repair flows for Habitron per-module operate-mode faults.
 
-A ``module_fault`` issue (see ``health.py``) is fixable: this flow offers a
-remote recovery action based on the module's *current* fault mask.
-
-* Communication timeout (**F1**, bit ``0x01``): the module is unreachable on the
-  bus, so a restart command would never arrive. The only remaining remote action
-  is a **power cycle of the module's router channel** — a coarse measure that
-  also resets every other module on that channel (pair). The confirm step warns
-  about this and lists the co-located modules. A **room controller** keeps its
-  own 230 V supply, so a channel power cycle cannot reset it — for those the flow
-  only shows the fault and offers to ignore it.
-* Any other fault: a plain **module restart**, which may clear a transient fault.
-
-Every step also offers **Ignore**, which hides the issue (standard HA
-issue-registry semantics) until the user re-enables it.
-
-The flow always re-reads the live model, so a fault that cleared (or changed)
-between raising the issue and opening the flow is handled correctly.
+An unreachable module (F1) can only be reset by power cycling its router
+channel; any other fault offers a module restart.
 """
 
 from collections.abc import Awaitable
@@ -46,11 +31,7 @@ _FAULT_COMM_TIMEOUT = 0x01
 def _resolve_module(
     hass: HomeAssistant, data: dict[str, str] | None
 ) -> tuple[HbtnCoordinator, Module] | None:
-    """Return the (hub, module) referenced by an issue's ``data``, or None.
-
-    None means the entry is gone/unloaded or the module no longer exists — the
-    caller then clears the now-stale issue.
-    """
+    """Return the (hub, module) referenced by an issue's ``data``, or None."""
     if not data:
         return None
     entry: HabitronConfigEntry | None = hass.config_entries.async_get_entry(
@@ -137,8 +118,7 @@ class ModuleFaultRepairFlow(RepairsFlow):
             return self.async_create_entry(title="", data={})
         if mask & _FAULT_COMM_TIMEOUT:
             if isinstance(module, SmartController):
-                # Room controllers keep their own 230 V supply, so a channel
-                # power cycle cannot reset them — offer info + ignore only.
+                # Room controllers have their own 230 V supply.
                 return await self.async_step_room_controller_unreachable()
             return await self.async_step_confirm_power_cycle()
         return await self.async_step_confirm_restart()

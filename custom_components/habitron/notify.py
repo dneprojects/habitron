@@ -119,12 +119,7 @@ class HbtnGSMMessage(CoordinatorEntity[HbtnCoordinator], NotifyEntity):
 
     @habitron_command
     async def async_send_selected_message(self) -> None:
-        """Send whatever is picked in the module's message list to this number.
-
-        The list says *what*, this entity says *to whom* -- which is why the
-        action sits here and not on the list: one module's messages can go to
-        any of its numbers.
-        """
+        """Send whatever is picked in the module's message list to this number."""
         await self.coordinator.client.send_sms(
             self._module.addr,
             selected_message_id(self.hass, self._module.uid),
@@ -133,12 +128,7 @@ class HbtnGSMMessage(CoordinatorEntity[HbtnCoordinator], NotifyEntity):
 
 
 class HbtnDisplayMessage(CoordinatorEntity[HbtnCoordinator], NotifyEntity):
-    """A message on a module display, as a notify target.
-
-    Sits beside ``text.<module>_message``: the text entity is the field you
-    type into, this one is what an automation or a notification group sends
-    to. Both take the same payload and end up on the same display.
-    """
+    """A message on a module display, as a notify target."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "display_message"

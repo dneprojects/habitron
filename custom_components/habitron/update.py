@@ -37,19 +37,16 @@ PARALLEL_UPDATES = 1
 _LOGGER = logging.getLogger(__name__)
 
 
-# URL prefix of the APK download route. The Touch panel app downloads the
-# APK from ``<prefix>/<module uid>/<filename>``.
+# APK download route: ``<prefix>/<module uid>/<filename>``.
 _FIRMWARE_URL_PREFIX = "/habitron-firmware"
 
 # How long the signed download URL handed to the panel stays valid.
 _DOWNLOAD_URL_VALIDITY = timedelta(hours=1)
 
-# Only APKs of the Touch app are served; no path separators, so a request can
-# never leave the firmware directory.
+# No path separators, so a request can never leave the firmware directory.
 _APK_NAME_RE = re.compile(r"sctouch_[A-Za-z0-9._+-]+\.apk")
 
-# Touch app update entities by module uid; the download route resolves each
-# request against the entity's current firmware directory.
+# Touch app update entities by module uid, for the download route.
 _TOUCH_APP_ENTITIES: HassKey[dict[str, SCTouchAppUpdate]] = HassKey(
     f"{DOMAIN}_touch_app_entities"
 )
@@ -57,8 +54,7 @@ _TOUCH_APP_ENTITIES: HassKey[dict[str, SCTouchAppUpdate]] = HassKey(
 # Legacy firmware paths already logged, so the migration nudge appears only once.
 _LEGACY_FIRMWARE_LOGGED: set[str] = set()
 
-# Firmware directories that could not be created, so that failure is reported
-# once rather than on every poll.
+# Firmware directories that could not be created, reported once.
 _FIRMWARE_DIR_LOGGED: set[str] = set()
 
 
@@ -73,14 +69,11 @@ async def async_setup_entry(
     fw_coord = HbtnFirmwareCoordinator(hass, entry, coordinator)
 
     new_devices: list[UpdateEntity] = []
-    # Add router update entity
     new_devices.append(HbtnModuleUpdate(hbtn_rt, fw_coord, len(new_devices)))
 
     for hbt_module in hbtn_rt.modules:
-        # Add standard firmware update entity
         new_devices.append(HbtnModuleUpdate(hbt_module, fw_coord, len(new_devices)))
 
-        # Check for Smart Controller Touch type
         if hbt_module.typ == b"\x01\x04":
             _LOGGER.info("Creating SCTouchAppUpdate for %s", hbt_module.uid)
             new_devices.append(SCTouchAppUpdate(hbt_module, coordinator))
@@ -89,8 +82,7 @@ async def async_setup_entry(
         _async_register_firmware_view(hass)
 
     if new_devices:
-        # Prime firmware versions with one read before the entities go live.
-        # Firmware is non-critical, so a failed read must not abort setup.
+        # Prime firmware versions; a failed read must not abort setup.
         await fw_coord.async_refresh()
         async_add_entities(new_devices)
 
@@ -99,10 +91,7 @@ async def async_setup_entry(
 def _async_register_firmware_view(hass: HomeAssistant) -> None:
     """Register the APK download route once per HA instance.
 
-    Unlike a static path, the route is not bound to a directory: each request
-    is resolved against the firmware directory the entity uses right now, so a
-    directory that changes after setup (add-on slug known only later) is
-    served correctly without a restart.
+    Not a static path, since the firmware directory can change after setup.
     """
     if _TOUCH_APP_ENTITIES in hass.data:
         return
@@ -165,7 +154,6 @@ class SCTouchAppUpdate(UpdateEntity):
     async def async_added_to_hass(self) -> None:
         """Handle entity which is added to Home Assistant."""
         await super().async_added_to_hass()
-        # Force immediate update to fill latest_version and logs
         _LOGGER.debug(
             "Entity added, triggering immediate update for %s", self._module.uid
         )
@@ -189,13 +177,7 @@ class SCTouchAppUpdate(UpdateEntity):
     def scan_firmware_dirs_blocking(
         self, dirs: list[Path]
     ) -> tuple[str | None, str | None, Path | None]:
-        """Find the newest ``sctouch_*.apk`` across the firmware directories.
-
-        The last directory is the one the user drops APKs into; it is created
-        when missing, so nobody has to guess it from a log line. Returns
-        ``(version, filename, directory)`` of the highest version, or
-        ``(None, None, None)`` when no directory holds a parseable APK.
-        """
+        """Return ``(version, filename, directory)`` of the newest Touch APK."""
         self._ensure_user_dir(dirs[-1])
         latest_version = parse_version("0.0.0")
         latest: tuple[str, Path] | None = None
@@ -259,15 +241,7 @@ class SCTouchAppUpdate(UpdateEntity):
     def _firmware_dirs(self, coordinators: list[HbtnCoordinator]) -> list[Path]:
         """Return the directories an APK of this HA instance can be in.
 
-        One APK serves every Touch panel of the HA instance, whichever hub it
-        is connected to:
-
-        1. ``/share/<addon_slug>/firmware`` of each hub running as HA app; the
-           app deposits its bundled APK there.
-        2. ``<HA-config>/<DOMAIN>/firmware``, the folder to drop an APK by
-           hand; it is the last entry and created when missing.
-        3. ``<HA-config>/custom_components/<DOMAIN>/firmware`` instead of 2
-           for HACS installs that still keep their APKs there.
+        The last one is where users drop APKs by hand; it is created if missing.
         """
         dirs: list[Path] = []
         for coordinator in coordinators:
@@ -293,8 +267,7 @@ class SCTouchAppUpdate(UpdateEntity):
     async def async_update(self) -> None:
         """Fetch latest state."""
         coordinators = self._hub_coordinators()
-        # An app hub may name its slug only after setup; read it on every
-        # update search so the firmware directory follows without a reload.
+        # An app hub may name its slug only after setup.
         for coordinator in coordinators:
             if coordinator.is_addon:
                 await coordinator.async_refresh_addon_slug()
@@ -309,7 +282,6 @@ class SCTouchAppUpdate(UpdateEntity):
         # The download route serves from here, the checksum is computed here.
         self.firmware_dir = latest_dir or dirs[-1]
 
-        # Ensure installed version matches module master value
         module_version = getattr(self._module, "client_version", None)
         if module_version and module_version != "unknown":
             self._attr_installed_version = module_version
@@ -328,11 +300,7 @@ class SCTouchAppUpdate(UpdateEntity):
     async def _apk_url_and_checksum(
         self, filename: str
     ) -> tuple[str | None, str | None]:
-        """Return ``(url, sha256)`` for the firmware file served in place.
-
-        The file is served by :class:`HbtnFirmwareView` from the same
-        directory the checksum is computed over, so there is no copy step.
-        """
+        """Return ``(url, sha256)`` for the firmware file served in place."""
         source_file = self.firmware_dir / filename
 
         # ``get_url`` always returns an absolute URL; the Touch app needs the scheme.
@@ -431,9 +399,6 @@ class HbtnModuleUpdate(CoordinatorEntity[HbtnFirmwareCoordinator], UpdateEntity)
     _attr_supported_features = (
         UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
     )
-    # should_poll stays off (CoordinatorEntity default): firmware versions are
-    # read by HbtnFirmwareCoordinator round-robin; this entity only reflects the
-    # result for its module, written into coordinator.data keyed by uid.
 
     def __init__(
         self,

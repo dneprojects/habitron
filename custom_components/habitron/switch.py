@@ -46,8 +46,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     router = coordinator.router
     coord = coordinator
-    # Snapshot before adding so an output's deviating area is stamped only at
-    # first creation and a reload never overwrites a later user area choice.
+    # Stamp a deviating area only on first creation, so user moves survive reloads.
     known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
 
     new_devices: list[SwitchEntity] = []
@@ -92,8 +91,7 @@ async def async_setup_entry(
                 coord,
                 flag,
                 device_uid=router.uid,
-                # The router answers as address 0 on the bus, like it does
-                # for a device-registry push or a restart.
+                # The router answers as address 0 on the bus.
                 mod_addr=0,
                 idx=len(new_devices),
             )

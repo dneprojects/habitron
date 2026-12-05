@@ -261,7 +261,6 @@ class HbtnSelectLoggingLevel(CoordinatorEntity[HbtnCoordinator], SelectEntity):
     @habitron_command
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
-        # nmbr used to select console/file handler
         await self.coordinator.client.set_log_level(
             self._nmbr, LoggingLevels[option].value * 10
         )
@@ -270,17 +269,7 @@ class HbtnSelectLoggingLevel(CoordinatorEntity[HbtnCoordinator], SelectEntity):
 class HbtnStoredMessageSelect(
     CoordinatorEntity[HbtnCoordinator], SelectEntity, RestoreEntity
 ):
-    """The messages stored in a module, as a list to look through.
-
-    Picking one does **not** send it. The list is meant to be paged through,
-    and a select that acted on every change could not be. What to do with the
-    choice belongs to the entity that sends -- the display notify or an SMS
-    target -- via ``habitron.send_selected_message``.
-
-    The option carries the bus id in front of the name, because that id is what
-    may also be typed into the sending entity; the id is repeated as an
-    attribute so an action does not have to take the label apart again.
-    """
+    """The messages stored in a module; picking one does not send it."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "stored_message"
@@ -297,14 +286,7 @@ class HbtnStoredMessageSelect(
         )
 
     async def async_added_to_hass(self) -> None:
-        """Restore the previous choice, falling back to the first message.
-
-        The choice is worth keeping across a restart, but it is a label that
-        may no longer exist: renaming or removing a message on the module
-        changes the option list under it. Rather than come back as ``unknown``
-        -- which ``habitron.send_selected_message`` could not act on -- an
-        option that is no longer offered gives way to the first one.
-        """
+        """Restore the previous choice, falling back to the first message."""
         await super().async_added_to_hass()
         last_state = await self.async_get_last_state()
         if last_state is not None and last_state.state in self._attr_options:

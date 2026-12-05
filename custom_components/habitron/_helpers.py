@@ -1,15 +1,4 @@
-"""Shared helpers for the Habitron entity platforms.
-
-* :class:`HabitronEntity` is the common base for every coordinator-driven
-  Habitron entity: it links to the module device and binds a model member's
-  change listener to ``async_write_ha_state`` (the v2 ``habitron_client`` model
-  fires per-member listeners instead of the old descriptor callbacks).
-* ``HbtnAreaMixin`` / ``async_deviating_area`` stamp an entity's deviating HA area
-  (derived from the bus-side area index / module / router area names) once, at
-  first creation, from ``async_added_to_hass``.
-* ``hbtn_device_info`` builds the ``DeviceInfo`` dict linking an entity to its
-  module device.
-"""
+"""Shared helpers for the Habitron entity platforms."""
 
 from collections.abc import Awaitable, Callable, Coroutine
 from functools import partial, wraps
@@ -89,28 +78,14 @@ def async_known_unique_ids(hass: HomeAssistant, entry_id: str) -> set[str]:
 class HbtnAreaMixin(Entity):
     """Stamp a deviating area onto the entity, once, at first creation.
 
-    The platform calls ``set_initial_area`` only for a newly-created entity (it
-    snapshots the already-registered ids before adding). Applying it here in
-    ``async_added_to_hass`` -- which runs *after* the entity is registered,
-    unlike a pass right after ``async_add_entities`` -- means the area lands
-    reliably on first creation and is never re-stamped on a reload, so a later
-    user area move (or clearing it to the device area) survives.
-
-    ``_initial_area_propagate`` extends the area to every *hidden* entity on the
-    same device that shares the original name (bus updates create such duplicate
-    hidden entities on the ``switch`` platform).
+    ``_initial_area_propagate`` extends it to hidden same-named device entities.
     """
 
     _initial_area_id: str | None = None
     _initial_area_propagate: bool = False
 
     def set_initial_area(self, area_id: str | None) -> None:
-        """Stamp the area to apply once, when this entity is first created.
-
-        The unique id only exists once the entity is built, so the platform
-        cannot decide "newly created" before construction -- hence a setter
-        rather than a constructor argument.
-        """
+        """Stamp the area to apply once, when this entity is first created."""
         self._initial_area_id = area_id
 
     async def async_added_to_hass(self) -> None:
@@ -139,23 +114,12 @@ if TYPE_CHECKING:
 
 
 def hbtn_device_info(uid: str) -> DeviceInfo:
-    """Return the ``DeviceInfo`` dict that links an entity to its Habitron device.
-
-    All Habitron entities live underneath the module identified by
-    ``(DOMAIN, uid)`` in the HA device registry.
-    """
+    """Return the ``DeviceInfo`` that links an entity to its Habitron device."""
     return DeviceInfo(identifiers={(DOMAIN, uid)})
 
 
 class HabitronEntity(CoordinatorEntity["HbtnCoordinator"]):
-    """Base for Habitron entities bound to a single model member.
-
-    Holds the parsed :class:`~habitron_client.Module` and one of its members,
-    links to the module device and—on add—subscribes the member's change
-    listener so the HbtnCoordinator's pushed updates write HA state immediately. The
-    commands are sent through ``self.client`` (the coordinator owns it); the
-    model itself carries no back-reference.
-    """
+    """Base for Habitron entities bound to a single model member."""
 
     _attr_has_entity_name = True
 
@@ -175,12 +139,7 @@ class HabitronEntity(CoordinatorEntity["HbtnCoordinator"]):
 
     @property
     def client(self) -> HabitronClient:
-        """Return the bus client, for sending commands.
-
-        Commands go straight to the library: a module's ``addr`` is its bus
-        address and the wire semantics live there, so there is nothing for the
-        integration to adapt on the way out.
-        """
+        """Return the bus client, for sending commands."""
         return self.coordinator.client
 
     async def async_added_to_hass(self) -> None:
@@ -199,16 +158,8 @@ def resolve_stored_message(
 ) -> tuple[int | None, str]:
     """Resolve what the user typed against a module's stored messages.
 
-    Returns ``(nmbr, label)``: the id of the stored message to trigger, or
-    ``None`` when the payload matches none of them, plus the text to show as
-    the resolved value -- the stored message's name when one was found, the
-    payload itself otherwise.
-
-    The name is tried before the number on purpose. A stored message may well
-    be called "3", and reading that as an index would hide it behind the
-    message that happens to carry id 3. Spaces are ignored on both sides: the
-    display notify has always compared that way, and a name typed with one
-    space too few should still find its message.
+    Returns ``(nmbr or None, label)``. Names win over numbers, since a message
+    may be called "3"; spaces are ignored.
     """
     stripped = payload.strip()
     squashed = stripped.replace(" ", "")
@@ -224,14 +175,7 @@ def resolve_stored_message(
 
 
 def selected_message_id(hass: HomeAssistant, module_uid: str) -> int:
-    """Return the stored-message id the module's message list currently holds.
-
-    The list entity is the only place this lives -- it is a select, and its
-    option *is* the choice, so keeping a second copy elsewhere would just be
-    another thing to get out of step. It is found by its unique_id, which is
-    stable whatever the user renames the entity to, and carries the id as an
-    attribute so nothing has to parse the label back apart.
-    """
+    """Return the stored-message id the module's message list select holds."""
     entity_id = er.async_get(hass).async_get_entity_id(
         "select", DOMAIN, f"{module_uid}_stored_message"
     )
@@ -249,10 +193,7 @@ async def async_show_on_display(
 ) -> None:
     """Put ``value`` on a module's display through its text entity.
 
-    Everything that writes to a display goes this way -- the notify target and
-    its actions included -- so the text entity stays the one place that knows
-    what was last sent there. Writing to the bus directly would leave its value
-    standing while the display already showed something else.
+    The text entity must stay the one place knowing what the display shows.
     """
     entity_id = er.async_get(hass).async_get_entity_id(
         "text", DOMAIN, f"{module_uid}_message"

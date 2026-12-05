@@ -62,14 +62,11 @@ from .pairing import (
 if TYPE_CHECKING:
     from .ws_provider import HabitronWebRTCProvider
 
-# Firmware is quasi-static and the bus read is comparatively slow, so it is
-# polled round-robin (one module per tick) on a slow, separate coordinator.
+# Firmware is quasi-static and slow to read: one module per tick, separately.
 FW_POLL_INTERVAL = timedelta(seconds=60)
 
 type HabitronConfigEntry = ConfigEntry["HbtnCoordinator"]
-"""Typed config entry alias. ``entry.runtime_data`` holds the HbtnCoordinator,
-which owns the connection, the hub and the bus model.
-"""
+"""Config entry whose ``runtime_data`` is the HbtnCoordinator."""
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -143,9 +140,8 @@ def _area_name(router: Router, area_no: int) -> str:
 class HbtnData:
     """The coordinator's change-detection key.
 
-    With ``always_update=False`` the fan-out happens only when this differs
-    from the previous tick, so anything no member notification carries has to
-    be in here -- which is why the host state travels beside the bus CRC.
+    Fan-out happens only when this changes, so it must hold everything no
+    member notification carries.
     """
 
     crc: int
@@ -154,21 +150,7 @@ class HbtnData:
 
 
 class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
-    """Habitron data update coordinator.
-
-    Owns the connection and the whole model: the ``SmartHub`` (the hub's own
-    data and host readings) and the ``Router`` (everything behind it).
-
-    ``async_system_update`` writes the bus status directly into the
-    module/input/output objects, and the entities read from those object
-    attributes via their ``_handle_coordinator_update`` callbacks. The
-    coordinator acts as a heartbeat that fans out update events.
-
-    It returns an :class:`HbtnData`, which serves as the change-detection key.
-    With ``always_update=False`` the coordinator only fans out to the entities
-    when something they show actually changed between ticks, avoiding a
-    needless write of every entity on every tick.
-    """
+    """Habitron coordinator owning the connection, the hub and the bus model."""
 
     manufacturer = MANUFACTURER
 
@@ -185,27 +167,19 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         self.entry = entry
         self.config = entry
 
-        # Empty models until ``async_setup`` builds them from the bus, so
-        # nothing has to guard against ``None``.
+        # Empty until ``async_setup`` builds them, so nothing guards for None.
         self.hub = SmartHub()
         self.router = Router()
 
-        # Connection. A literal address is usable straight away; a host name or
-        # the ``local`` sentinel is resolved in ``async_setup``, where the
-        # blocking lookup can stay off the event loop. The client follows once
-        # the address is known.
+        # Host names and ``local`` are resolved in ``async_setup``, off the loop.
         self._host_conf: str = entry.data[CONF_HOST]
         self._host: str = self._host_conf if _is_ipv4(self._host_conf) else ""
         self._client: HabitronClient | None = None
         self._network_ip: str = ""
 
-        # The address Home Assistant actually reached the hub at. Device links
-        # are built from it, so it has to be one that works from here -- not
-        # what the hub says about itself, which is ``0.0.0.0`` whenever its
-        # interface is unnumbered from its own point of view.
+        # Address HA reached the hub at; the hub may report itself as 0.0.0.0.
         self.host: str = self._host
-        # What the hub does say about itself. Only used to recognise its pushed
-        # events, which it stamps with an address of its own choosing.
+        # Self-reported address, only used to recognise its pushed events.
         self.reported_ip: str = ""
         self.is_addon: bool = True  # settled by the hub's own info
         # The hub refused the commands: wrong or missing pairing secret.
@@ -217,17 +191,10 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         self.base_url: str = ""
         self.ws_provider: HabitronWebRTCProvider | None = None
 
-        # Change-detection key for the bus status stream. The firmware reads
-        # keep their own per-target CRC so they cannot clobber this one --
-        # sharing one field made unrelated reads invalidate each other's dedupe.
+        # Bus status CRC; firmware reads keep their own per-target CRCs.
         self.crc: int = 0
 
-        # Whether the last host poll answered. The hub's own readings are
-        # refreshed separately and their errors are swallowed (see ``update``),
-        # so without this they would keep reporting their last value
-        # indefinitely, indistinguishable from a live one.
-        # ``host_diags_valid`` cannot say this: it means "a host poll has ever
-        # succeeded" and never goes back to false.
+        # Whether the last host poll answered; host poll errors are swallowed.
         self.host_readings_ok: bool = True
         self._stream_crc: dict[str, int] = {}
 
@@ -238,39 +205,20 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
 
     @property
     def client(self) -> HabitronClient:
-        """The bus client, for platforms that send commands.
-
-        Commands go straight to the library: since a module's ``addr`` is its
-        bus address and the wire semantics live there, there is nothing for the
-        integration to adapt on the way out.
-
-        ``async_setup`` constructs and connects it; reaching for it before then
-        is a programming error rather than a state to handle.
-        """
+        """The bus client; set up by ``async_setup``."""
         if self._client is None:
             raise RuntimeError("HabitronClient is not connected; setup has not run")
         return self._client
 
     @property
     def uid(self) -> str:
-        """The identity every device and entity of this entry is keyed by.
-
-        Kept on the hub model rather than beside it: the hub's own entities
-        read their device identifier off that same object, so a second copy
-        here could disagree with the one they use.
-        """
+        """The identity every device and entity of this entry is keyed by."""
         return self.hub.uid
 
     def owns_event_from(self, hub_id: str) -> bool:
         """Whether a pushed event stamped ``hub_id`` belongs to this hub.
 
-        The hub picks that stamp itself and the service documents it as "host
-        name or IP", so all three spellings that legitimately name this hub are
-        accepted: the address we reached it at, the one it reports for itself,
-        and whatever the entry was configured with. They coincide in every
-        normal setup and only drift apart when the hub answers with a different
-        interface -- guessing which one it would use would cost the events
-        silently, since an unmatched push is dropped with a debug line.
+        The hub chooses the stamp, so every address naming this hub is accepted.
         """
         return hub_id in (self.host, self.reported_ip, self._host_conf)
 
@@ -280,11 +228,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         return self.hub.slug
 
     async def async_refresh_addon_slug(self) -> str:
-        """Read the add-on slug from the hub again and return it.
-
-        The hub may report its slug only after setup (its Supervisor request
-        failed at start). On a failed read the known slug is kept.
-        """
+        """Read the add-on slug again; the hub may only know it after setup."""
         try:
             info = await self.client.get_smhub_info()
         except HabitronError as err:
@@ -331,42 +275,23 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
 
     @property
     def host_diags_valid(self) -> bool:
-        """Whether a host poll has ever succeeded.
-
-        The readings start at their dataclass defaults, and ``0`` is a
-        plausible CPU load rather than an obvious placeholder, so the entities
-        must report ``unknown`` until this turns true.
-        """
+        """Whether a host poll has ever succeeded."""
         return self.hub.host_valid
 
     def _conf_url(self, path: str) -> str | None:
         """Return the link to ``path`` in the hub's own web UI.
 
-        An add-on hub is reached through Home Assistant, so the link is stored
-        with the ``homeassistant://`` scheme: the frontend rewrites that to a
-        plain ``/`` against whatever base the viewer is currently on. One
-        stored value then works on the LAN and through a remote (Nabu Casa)
-        URL alike -- a hard-coded ``http://<hub ip>:8123`` only ever matches
-        the first, and breaks under HTTPS, a reverse proxy or a changed port.
-        The page inside the app travels as the ``index`` query, encoded.
-
-        A standalone hub serves its own UI, so that one keeps an absolute URL.
+        Add-on links use ``homeassistant://`` so they work locally and remotely.
         """
         if not self.host:
             return None
         if self.is_addon:
-            # ``safe=""``: the default leaves "/" alone, and the page is a
-            # query *value* -- the app's own links carry it encoded.
+            # The page is a query value, so "/" must be encoded too.
             return f"{self.base_url}?index={quote(path, safe='')}"
         return f"{self.base_url}{path}"
 
     async def _async_connect(self) -> None:
-        """Resolve the hub address and open the client.
-
-        The client uses a fresh socket per command, so ``connect()`` only opens
-        and closes a probe socket to fail fast on an unreachable host; no
-        connection is kept open afterwards.
-        """
+        """Resolve the hub address and probe it with the client."""
         if not self._host:
             self._host = self.host = await self._async_resolve_host()
         self._network_ip = await network.async_get_source_ip(
@@ -391,7 +316,6 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         integration = await async_get_integration(self.hass, DOMAIN)
         if integration.version is not None:
             self._hbtn_version = str(integration.version)
-        # 1. Open the client connection and fetch hub info (mac/version/host).
         await self._async_connect()
         self.hub = await async_build_hub(self.client)
         await self._async_read_hub_info()
@@ -406,7 +330,6 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         else:
             self.base_url = f"http://{self.host}:{_WEB_PORT}"
 
-        # 2. Register the hub device.
         dr.async_get(self.hass).async_get_or_create(
             config_entry_id=self.entry.entry_id,
             configuration_url=self._conf_url("/hub"),
@@ -425,24 +348,14 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         )
         await self._register_iconset()
 
-        # 3. Build the bus model (router + modules), register their devices.
-        # The build needs the hub's event server stopped; ``reinit_hub(1)`` must
-        # always restore it, or the hub stays stopped while Home Assistant
-        # retries the setup. The stop is inside the try because a failed stop
-        # request may still have reached the hub.
+        # The build needs the hub's event server stopped; always restart it, and
+        # stop inside the try since a failed stop request may still have landed.
         try:
             await self.reinit_hub(0)
-            # ``.get``, not a subscript: an entry created by the core
-            # integration carries no token -- it does not offer the field yet --
-            # and would otherwise raise here the moment someone switches over.
-            # Empty is the right default anyway; only a hub on its own machine
-            # needs a token, one sharing the machine with Home Assistant uses
-            # the supervisor's.
+            # Entries created by the core integration carry no token.
             await self.send_network_info(self.entry.data.get(KEY_TOKEN, ""))
             self.router = await async_build_system(self.client, b_uid=self.uid)
-            # Seed the WebRTC stream name for Touch modules (used by camera /
-            # media_player / assist / voice button to address the Flutter
-            # client).
+            # Stream name the panel entities address the Touch client by.
             for module in self.router.modules:
                 if isinstance(module, SmartController):
                     module.stream_name = f"{slugify(module.name)}_{module.addr}"
@@ -514,21 +427,14 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             await self.hass.http.async_register_static_paths([path_config])
             add_extra_js_url(self.hass, "/habitronfiles/hbt-icons.js")
         except RuntimeError:
-            # Static paths are registered per process: a second setup of this
-            # entry (a retry after ConfigEntryNotReady, or a reload) re-adds the
-            # same GET route and raises. The path stays wired from the first
-            # registration, so this is safe to ignore. Awaiting (rather than
-            # firing a background task) keeps the error catchable instead of
-            # surfacing as an un-retrieved task exception.
+            # Already registered by an earlier setup in this process.
             pass
 
     async def _register_bus_devices(self) -> None:
         """Register the router + module devices and push their registry ids."""
         dev_reg = dr.async_get(self.hass)
         router = self.router
-        # ``via_device_id`` wants the parent's registry id, so the hub device
-        # (registered in async_setup) has to be looked up once here. Scoped to
-        # our own entry: identifiers are only unique within a config entry.
+        # Scoped to our entry: identifiers are only unique within an entry.
         hub_dev = dev_reg.async_get_device_by_identifier(
             (DOMAIN, self.uid), self.entry.entry_id
         )
@@ -548,13 +454,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         await self.client.send_devregid(0, rt_dev.id)
 
         for module in router.modules:
-            # The bus area is only ever *suggested*, never written: HA applies
-            # ``suggested_area`` when it first creates the device and ignores it
-            # afterwards, so a user's own area assignment survives every reload.
-            # Do not "fix this up" with async_update_device(area_id=...) -- that
-            # re-applied the bus area on every setup and silently reassigned all
-            # modules whenever the router's area list came back empty or changed
-            # (``_area_name`` then falls back to "House" for every module).
+            # Only suggested, so a user's area assignment survives reloads.
             area_name = _area_name(router, module.area)
             dev = dev_reg.async_get_or_create(
                 config_entry_id=self.entry.entry_id,
@@ -573,39 +473,24 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
     async def update(self) -> None:
         """Refresh the hub's own host readings.
 
-        These are non-essential (CPU/memory/disk/log levels) and decoupled from
-        the bus status: a transient bad or dropped response must not fail the
-        coordinator tick, which would mark *every* entity unavailable, or abort
-        entry setup. Swallow the library's protocol/connection errors and keep
-        the last values; the next tick refreshes them. Genuine connectivity loss
-        still surfaces through the bus refresh.
-
-        A hub platform that reports no host readings is skipped inside
-        ``async_refresh_hub`` without a wire round trip.
+        Errors are swallowed so a host hiccup cannot fail the bus tick.
         """
         try:
             await async_refresh_hub(
                 self.client, self.hub, hbtn_version=self._hbtn_version
             )
         except (HabitronError, OSError, TimeoutError) as err:
-            # Covers an unreadable reading too: the library raises a protocol
-            # error rather than handing out a string that would blow up here.
             _LOGGER.debug("SmartHub host readings skipped: %s", err)
             self.host_readings_ok = False
         else:
             self.host_readings_ok = True
 
     async def async_update(self) -> None:
-        """Async wrapper retained for callers expecting the old API."""
+        """Refresh the hub's own host readings."""
         await self.update()
 
     async def async_close(self) -> None:
-        """Release the bus client on entry unload.
-
-        With per-command sockets there is no long-lived connection to tear
-        down; this drops the client reference and lets it close any probe
-        socket it may still hold.
-        """
+        """Release the bus client on entry unload."""
         if self._client is not None:
             await self._client.close()
             self._client = None
@@ -664,15 +549,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             ) from err
 
     async def _async_update_data(self) -> HbtnData:
-        """Fetch the current Habitron status.
-
-        Returns the change-detection key (see :class:`HbtnData`);
-        ``async_system_update`` also updates the model in place and fires the
-        per-member listeners. Connection-level failures (timeouts, network
-        errors, refused connections) are converted to ``UpdateFailed`` so the
-        coordinator flips ``last_update_success`` to False and every
-        ``CoordinatorEntity`` is automatically marked unavailable.
-        """
+        """Poll the bus and return the change-detection key."""
         try:
             async with asyncio.timeout(20):
                 crc = await self.async_system_update()
@@ -700,8 +577,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
                 translation_placeholders={"error": str(err)},
             ) from err
         self.async_set_auth_refused(False)
-        # Outside the try: the host readings swallow their own errors, so a
-        # hub-diag hiccup must not mark every entity unavailable.
+        # Outside the try: a host reading hiccup must not fail the tick.
         await self.update()
         self._update_router_issue()
         return HbtnData(
@@ -734,13 +610,9 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             )
 
     async def _async_read_hub_info(self) -> None:
-        """Read what the connection needs and the hub model does not carry.
+        """Read the reported address, add-on variant and pairing from hub info.
 
-        The address the event server stamps its pushes with, whether the hub
-        is the add-on variant, and whether it pairs. ``SmartHub.is_addon``
-        cannot stand in for the software type: an add-on hub whose Supervisor
-        request failed reports no slug, and a token scrambled for a
-        standalone hub is destroyed by the add-on.
+        ``SmartHub.is_addon`` relies on the slug, which an add-on may lack.
         """
         info = await self.client.get_smhub_info()
         self.reported_ip = str(
@@ -768,13 +640,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         return resp
 
     async def async_system_update(self) -> int:
-        """Poll the bus and update the model in place via the library.
-
-        Delegates to ``async_refresh_system``, which fetches the compact status
-        and -- on a CRC change -- applies the router status and distributes it
-        to the modules, firing the per-member listeners. Returns the status CRC,
-        which is this coordinator's change-detection key.
-        """
+        """Poll the bus, update the model in place and return the status CRC."""
         self.crc = await async_refresh_system(
             self.client, self.router, last_crc=self.crc
         )
@@ -794,12 +660,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         target: int,
         read: Callable[[int], Awaitable[tuple[bytes, int]]],
     ) -> bytes:
-        """Return a stream's payload, or ``b""`` when its CRC has not moved.
-
-        Each stream and target keeps its own CRC: one shared field made
-        unrelated reads invalidate each other's dedupe, costing extra reads and
-        occasionally swallowing a change.
-        """
+        """Return a stream's payload, or ``b""`` when its CRC has not moved."""
         payload, crc = await read(target)
         key = f"{stream}:{target}"
         if crc == self._stream_crc.get(key):
@@ -818,27 +679,14 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         arg4: int = 0,
         arg5: int = 0,
     ) -> None:
-        """Event-server handler: feed a SmartHub push event into the model.
-
-        The library's ``apply_event`` updates the matching member and fires its
-        listeners (entities write HA state). Event-only behaviour that needs HA
-        timing -- the finger reset pulse, button device triggers -- lives in the
-        event platform, which reacts to the member notifications.
-        """
+        """Feed a SmartHub push event into the model."""
         if not self.owns_event_from(hub_id):
             return
         apply_event(self.router, mod_id, evnt, arg1, arg2, arg3, arg4, arg5)
 
 
 class HbtnFirmwareCoordinator(DataUpdateCoordinator[dict[str, tuple[str, str]]]):
-    """Poll module firmware versions round-robin, one module per refresh.
-
-    Firmware versions are quasi-static and the bus read is comparatively slow,
-    so they are kept off the fast status coordinator. Each refresh reads a
-    single target (rotating through router + modules), keeping every cycle to at
-    most one serial bus read. Results are stored as ``{uid: (installed, latest)}``
-    and the firmware update entities reflect them in their coordinator callback.
-    """
+    """Poll firmware versions round-robin as ``{uid: (installed, latest)}``."""
 
     def __init__(
         self,

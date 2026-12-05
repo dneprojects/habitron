@@ -1,34 +1,21 @@
-"""Constants for the Habitron integration.
-
-Protocol indices, module codes and event ids now live in the
-``habitron_client`` library (the integration is a thin wrapper). Only the
-integration-level constants (domain, service keys, heartbeat interval) remain
-here.
-"""
+"""Constants for the Habitron integration."""
 
 from datetime import timedelta
 from typing import Final
 
-DOMAIN = "habitron"  # internal name of the integration, matches the directory
+DOMAIN = "habitron"
 CONF_DEFAULT_HOST = "local"
 
-# The stored-message list carries the bus id of its current option, so an
-# action that sends "the selected one" does not have to parse the label.
+# Bus id of the stored-message list's current option.
 ATTR_MESSAGE_ID: Final = "message_id"
 
 SERVICE_SEND_SELECTED_MESSAGE: Final = "send_selected_message"
 SERVICE_CLEAR_SENT_MESSAGE: Final = "clear_sent_message"
-# Long-lived access token the hub uses for its Home Assistant websocket
-# connection (SmartController Touch and Assist).
+# Access token the hub uses for its Home Assistant websocket connection.
 KEY_TOKEN: Final = "websock_token"
-# Hex secret the SmartHub app hands over by Supervisor discovery; every
-# command is signed with it.
+# Pairing secret from Supervisor discovery; every command is signed with it.
 KEY_PAIRING: Final = "pairing_secret"
 
-# Heartbeat interval used by the coordinator. Not user-configurable per
-# Home Assistant integration guidelines — the bus protocol itself is
-# CRC-deduplicated and state changes arrive on a separate push channel,
-# so a fixed value is the right shape.
 SCAN_INTERVAL: Final = timedelta(seconds=10)
 RESTART_RTR = 0
 RESTART_ALL = 0xFF

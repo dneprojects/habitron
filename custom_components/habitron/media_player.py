@@ -40,7 +40,6 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
-# Helper class for queue items
 class QueueItem:
     """Class to hold queue item data."""
 
@@ -71,7 +70,6 @@ async def async_setup_entry(
         _LOGGER.error("WebSocket provider not available for media player setup")
         return
 
-    # Create a media player entity for each 'Smart Controller Touch' module.
     new_devices = [
         HbtnMediaPlayer(hbt_module, provider)
         for hbt_module in coordinator.router.modules
@@ -84,7 +82,6 @@ async def async_setup_entry(
         _LOGGER.info("Added %d Habitron media player(s)", len(new_devices))
 
 
-# RestoreEntity stores state between Home Assistant restarts
 class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
     """Representation of a Habitron client as a media player."""
 
@@ -114,7 +111,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         self._pre_mute_volume: float = 0.3
 
         self._source_player_entity_id: str | None = None
-        self._track_mode: str = "single"  # 'single' or 'multi'
+        self._track_mode: str = "single"  # or "multi"
         self._poll_remove: Callable[[], None] | None = None
 
     @property
@@ -125,11 +122,9 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
     async def async_added_to_hass(self) -> None:
         """Run when entity is about to be added to hass."""
         await super().async_added_to_hass()
-        # Register the media player with the WebSocket provider.
         self._provider.register_media_player(self)
         _LOGGER.info("Habitron media player %s added", self.entity_id)
 
-        # Restore previous state
         last_state = await self.async_get_last_state()
         if last_state is not None:
             vol = last_state.attributes.get("volume_level")
@@ -145,12 +140,10 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         self._provider.unregister_media_player(self)
         await super().async_will_remove_from_hass()
 
-    # Dynamic supported_features based on track mode
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
         """Return the list of supported features, dynamic based on track mode."""
 
-        # Start with the base features that are always available
         base_features = (
             MediaPlayerEntityFeature.PLAY_MEDIA
             | MediaPlayerEntityFeature.PLAY
@@ -165,7 +158,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             | MediaPlayerEntityFeature.CLEAR_PLAYLIST
         )
 
-        # Dynamically add skip buttons ONLY if in multi-track mode
         if self._track_mode == "multi":
             _LOGGER.debug("[%s] Multi-track mode: Adding Skip buttons", self.entity_id)
             base_features |= MediaPlayerEntityFeature.NEXT_TRACK
@@ -202,7 +194,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             self._track_mode = "single"
         _LOGGER.debug("[%s] Set track_mode to: %s", self.entity_id, self._track_mode)
 
-        # Ensure that @property supported_features is queried again
+        # supported_features depends on the track mode.
         self.async_write_ha_state()
 
         if not self._poll_remove:
@@ -213,7 +205,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
 
         # Prevent concurrent play_media calls
         async with self._play_request_lock:
-            # Resolve URL and metadata
             media_url = await self._process_media_id(media_id)
 
             metadata = await self._extract_metadata(media_id, kwargs)
@@ -221,7 +212,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
 
             item = QueueItem(media_id, media_type, media_url, metadata)
 
-            # Manage queue (based on MA enum)
             play_now = False
 
             if enqueue == MediaPlayerEnqueue.REPLACE or enqueue is None:
@@ -252,7 +242,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
                 self._queue.insert(0, item)
                 play_now = True
 
-            # Trigger playback if player is 'idle' or 'play_now' is forced
             if self._attr_state in (MediaPlayerState.IDLE, MediaPlayerState.OFF):
                 play_now = True
 
@@ -312,20 +301,14 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             await self._stop_proxy_polling()
 
     async def _stop_proxy_polling(self) -> None:
-        """Beende das Polling, falls aktiv."""
+        """Stop the metadata polling, if active."""
         if self._poll_remove:
-            self._poll_remove()  # deregister the listener
+            self._poll_remove()
             self._poll_remove = None
             _LOGGER.debug("[%s] Stopped proxy metadata polling", self.entity_id)
 
     def _to_absolute_url(self, url: str) -> str:
-        """Turn a relative HA URL into an absolute one with a scheme.
-
-        ``hass.config.internal_url`` is ``None`` unless explicitly configured,
-        which would produce a scheme-less URL the client cannot resolve.
-        ``get_url`` always yields an absolute URL; if none is available the
-        relative URL is returned unchanged as a best-effort fallback.
-        """
+        """Turn a relative HA URL into an absolute one, the client needs a scheme."""
         if not url.startswith("/"):
             return url
         try:
@@ -387,7 +370,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
                     str(e),
                 )
 
-        # Prepare metadata payload for the client
         client_metadata = {
             "title": title,
             "artist": artist,
@@ -412,7 +394,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             "origin": None,
         }
 
-        # Send the play_media command via WebSocket
         await self._provider.async_send_json_message(
             self._stream_name,
             {
@@ -421,12 +402,11 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             },
         )
 
-        # Update entity state attributes
         self._attr_media_image_url = item.metadata.get("entity_picture")
         self._attr_media_title = item.metadata.get("title")
         self._attr_media_artist = item.metadata.get("artist")
 
-        # Important: Prevents "Race Condition"
+        # Buffering until the client reports, so a stale state cannot race in.
         self._attr_state = MediaPlayerState.BUFFERING
         self.async_write_ha_state()
 
@@ -447,11 +427,9 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             self.async_write_ha_state()
             return
 
-        # Get current title (if available) and move to history
         if self._current_item:
             self._history.append(self._current_item)
 
-        # Get next title from the queue
         self._current_item = self._queue.pop(0)
         await self._send_item_to_client(self._current_item)
 
@@ -461,7 +439,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         media_content_id: str | None = None,
     ) -> BrowseMedia:
         """Implement the websocket media browsing helper."""
-        # Use Home Assistant's media_source helper to browse for audio content.
         res = await media_source.async_browse_media(
             self.hass,
             media_content_id,
@@ -473,14 +450,11 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
     async def _process_media_id(self, media_id: str) -> str:
         """Check media_id and convert to a playable url, handling all media-source types."""
 
-        # If it's a media-source URL (file, radio, or TTS),
-        # let Home Assistant resolve it.
         if media_id.startswith("media-source://"):
             _LOGGER.debug(
                 "[%s] Resolving media_source URL: %s", self.entity_id, media_id
             )
 
-            # This single function can resolve BOTH TTS and regular media files.
             try:
                 resolved_media = await media_source.async_resolve_media(
                     self.hass, media_id, self.entity_id
@@ -495,13 +469,8 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             url = resolved_media.url
             _LOGGER.info("[%s] Resolved media_source URL to: %s", self.entity_id, url)
 
-            # Make it an absolute URL if it's relative
-            # (e.g., /api/tts_proxy/... -> http://<ha_ip>:8123/api/tts_proxy/...)
-            # If it's already absolute (e.g., from a radio stream), return as is.
             return self._to_absolute_url(url)
 
-        # If it's not a media-source URL (e.g., a direct http:// URL),
-        # return it as is.
         return media_id
 
     async def async_media_play(self, **kwargs: Any) -> None:
@@ -534,8 +503,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             self._stream_name, {"type": "habitron/stop"}
         )
 
-        # If the stop was forced by 'play_now', do not set the status
-        # to IDLE, as a new song is coming immediately.
+        # A forced stop is followed by a new item right away.
         if not force_client_stop:
             self._attr_state = MediaPlayerState.IDLE
             self.async_write_ha_state()
@@ -545,12 +513,10 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         _LOGGER.debug("[%s] Clear playlist command received", self.entity_id)
         self._queue = []
         self._history = []
-        # Do not stop current playback or change state
         self.async_write_ha_state()
 
     def _get_mass_proxy_entity_id(self) -> str | None:
         """Find the Music Assistant player entity ID that is proxying this player."""
-        # Find the MA player that has this entity set as its active queue
         for state in self.hass.states.async_all("media_player"):
             if (
                 state.attributes.get("mass_player_type") == "player"
@@ -565,19 +531,16 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         """Skip to the next track in the internal queue, or delegate to MA if empty."""
         _LOGGER.debug("[%s] Next track called", self.entity_id)
 
-        # Skip allowing in "multi" mode
         if self._track_mode == "single":
             _LOGGER.debug(
                 "[%s] Skip ignored: Player is in 'single track' mode", self.entity_id
             )
             return
 
-        # Check the internal queue
         if self._queue:
             _LOGGER.info("[%s] Playing next item from internal queue", self.entity_id)
             await self._play_next_item_in_queue()
 
-        # Internal queue is empty - delegate to MA
         else:
             _LOGGER.info(
                 "[%s] Internal queue empty. Delegating next_track to Music Assistant",
@@ -588,8 +551,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
                 _LOGGER.error(
                     "[%s] Cannot skip track: No MA proxy player found", self.entity_id
                 )
-                # If no proxy is found, set the status to IDLE
-                await self._play_next_item_in_queue()  # This sets the status to IDLE
+                await self._play_next_item_in_queue()  # sets IDLE
                 return
 
             await self.hass.services.async_call(
@@ -603,7 +565,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         """Skip to the previous track in history, or delegate to MA if empty."""
         _LOGGER.debug("[%s] Previous track called", self.entity_id)
 
-        # Allow skipping only in "multi" mode
         if self._track_mode == "single":
             _LOGGER.warning(
                 "[%s] Previous track ignored: Player is in 'single track' mode",
@@ -611,20 +572,16 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             )
             return
 
-        # Check the internal history
         if self._history:
             _LOGGER.info(
                 "[%s] Playing previous item from internal history", self.entity_id
             )
-            # Current title (if available) back to the beginning of the queue
             if self._current_item:
                 self._queue.insert(0, self._current_item)
 
-            # Get last title from history and play it
             self._current_item = self._history.pop()
             await self._send_item_to_client(self._current_item)
 
-        # Internal history is empty - delegate to MA
         else:
             _LOGGER.info(
                 "[%s] Internal history empty. Delegating previous_track to Music Assistant",
@@ -676,7 +633,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
     async def async_turn_off(self) -> None:
         """Turn off the media player."""
         _LOGGER.debug("[%s] Turn off command received. Clearing queue", self.entity_id)
-        # Clearing internal queue
         self._queue = []
         self._history = []
         self._current_item = None
@@ -694,7 +650,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         _LOGGER.debug("Fetching media artwork from: %s", url)
         try:
             websession = async_get_clientsession(self.hass)
-            # Fetch image data from the URL
             async with websession.get(url) as response:
                 if response.status != 200:
                     _LOGGER.warning(
@@ -728,7 +683,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         try:
             new_state = MediaPlayerState(state_str.lower())
         except ValueError:
-            # Accept client 'error', but set to 'idle' for HA
             if state_str.lower() == "error":
                 _LOGGER.warning(
                     "[%s] Client reported error, setting state to IDLE", self.entity_id
@@ -738,15 +692,12 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
                 _LOGGER.warning("Received unknown media player state: %s", state_str)
                 new_state = MediaPlayerState.IDLE
 
-        # If client reports PLAYING (e.g. after Play/Pause)
         if new_state == MediaPlayerState.PLAYING:
             self._attr_state = MediaPlayerState.PLAYING
 
-        # For all other states
         else:
             self._attr_state = new_state
 
-        # Synchronize attributes from client (volume, mute)
         try:
             if attributes:
                 if "volume_level" in attributes:
@@ -754,7 +705,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
                 if "is_volume_muted" in attributes:
                     self._attr_is_volume_muted = attributes["is_volume_muted"]
 
-                # Update metadata only if it comes from the client (ICY)
+                # ICY metadata of a stream
                 if "media_title" in attributes:
                     self._attr_media_title = attributes.get("media_title")
                     self._attr_media_artist = attributes.get("media_artist")
@@ -765,7 +716,6 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
 
         self.async_write_ha_state()
 
-    # The TTS and media-source logic is in _process_media_id
     async def process_media_id(self, media_id: str) -> str:
         """Check media_id and convert to url. (Mostly redundant due to _process_media_id)."""
         return await self._process_media_id(media_id)

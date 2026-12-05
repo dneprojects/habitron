@@ -108,8 +108,7 @@ async def async_setup_entry(
             coordinator, smhub_diag, HUB_DIAGS.get(smhub_diag.name, ()), HbtnHostSensor
         )
 
-    # --- Client Device Sensor Definitions ---
-    # Definitions for Smart Touch device sensors (Battery, Health, etc.)
+    # Sensors reported by the Smart Controller Touch app.
     client_sensor_definitions = [
         (
             "battery_level",
@@ -117,7 +116,7 @@ async def async_setup_entry(
             SensorDeviceClass.BATTERY,
             PERCENTAGE,
             None,
-            0,  # 0 decimals for percentage
+            0,
         ),
         (
             "battery_health",
@@ -125,7 +124,7 @@ async def async_setup_entry(
             None,
             None,
             "mdi:battery-heart-variant",
-            None,  # No decimals (text)
+            None,
         ),
         (
             "temperature",
@@ -133,7 +132,7 @@ async def async_setup_entry(
             SensorDeviceClass.TEMPERATURE,
             UnitOfTemperature.CELSIUS,
             None,
-            1,  # 1 decimal for temp
+            1,
         ),
         (
             "voltage",
@@ -141,7 +140,7 @@ async def async_setup_entry(
             SensorDeviceClass.VOLTAGE,
             UnitOfElectricPotential.VOLT,
             None,
-            2,  # 2 decimals for voltage
+            2,
         ),
         (
             "current",
@@ -149,7 +148,7 @@ async def async_setup_entry(
             SensorDeviceClass.CURRENT,
             UnitOfElectricCurrent.MILLIAMPERE,
             None,
-            0,  # 0 decimals for mA current
+            0,
         ),
         ("cycles", "Battery Cycles", None, None, "mdi:battery-sync", 0),
         (
@@ -233,8 +232,7 @@ async def async_setup_entry(
 class HbtnSensorEntityDescription(SensorEntityDescription):
     """Habitron sensor entity description.
 
-    ``subscribe_fn`` returns the member to push-subscribe to, for values that
-    change while the bus CRC stays the same.
+    ``subscribe_fn`` returns the member to push-subscribe to.
     """
 
     value_fn: Callable[[Any, int], Any]
@@ -305,11 +303,7 @@ class HbtnDescribedSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
 
 
 class HbtnHostSensor(HbtnDescribedSensor):
-    """Sensor for a host reading of the hub itself.
-
-    The host poll swallows its errors, so without this the last reading would
-    stand forever, looking live.
-    """
+    """Sensor for a host reading of the hub itself."""
 
     @property
     def available(self) -> bool:
@@ -631,9 +625,7 @@ class HabitronClientSensor(SensorEntity):
         self._attr_device_class = device_class
         self._attr_native_unit_of_measurement = unit_of_measurement
         self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self._attr_entity_registry_enabled_default = (
-            False  # Entity will initially be disabled
-        )
+        self._attr_entity_registry_enabled_default = False
         if icon:
             self._attr_icon = icon
         if decimals is not None:
@@ -646,7 +638,6 @@ class HabitronClientSensor(SensorEntity):
         ]:
             self._attr_state_class = SensorStateClass.MEASUREMENT
 
-        # Link to the specific module's Unique ID
         self._attr_unique_id = f"{self._module.uid}_client_{json_key}"
 
         self._target_stream_name = getattr(module, "stream_name", None)
@@ -654,12 +645,10 @@ class HabitronClientSensor(SensorEntity):
     @property
     def device_info(self) -> DeviceInfo:
         """Return information to link this entity with the correct device."""
-        # Attach to the specific Module device, not the Hub
         return hbtn_device_info(self._module.uid)
 
     async def async_added_to_hass(self) -> None:
         """Register callbacks when entity is added."""
-        # Listen to the event fired by the WebSocket provider
         self.async_on_remove(
             self.hass.bus.async_listen(
                 "habitron_device_update", self._handle_device_update
@@ -669,11 +658,9 @@ class HabitronClientSensor(SensorEntity):
     @callback
     def _handle_device_update(self, event: Event) -> None:
         """Handle incoming device update events."""
-        # 1. Filter: Check if this event is for ME (my stream name)
         if event.data.get("stream_name") != self._target_stream_name:
             return
 
-        # 2. Update state if key exists
         if not event.data or "data" not in event.data:
             return
 

@@ -1,8 +1,6 @@
 """Pairing with the SmartHub app on this machine.
 
-The hub hands its secret over by Supervisor discovery; the client signs
-every command with it. A hub refuses unsigned commands once one client
-paired, and signed ones with a wrong secret always.
+A paired hub refuses unsigned commands and always ones with a wrong secret.
 """
 
 import logging

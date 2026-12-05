@@ -42,8 +42,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     hbtn_rt = coordinator.router
 
-    # Snapshot before adding so a pulse-switch event's deviating area is stamped
-    # only at first creation and a reload never overwrites a later user choice.
+    # Stamp a deviating area only on first creation, so user moves survive reloads.
     known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
 
     new_devices: list[EventEntity] = []

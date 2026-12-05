@@ -53,9 +53,7 @@ SERVICE_RTR_RESTART = "rtr_restart"
 SERVICE_UPDATE_ENTITY = "update_entity"
 SERVICE_SC_SYSTEM_COMMAND = "sc_system_command"
 
-# Hub-acting services pick the hub via a Habitron device. The device is
-# optional: with a single configured hub it is inferred, so existing single-hub
-# automations keep working without a target.
+# Hub services target a Habitron device; with a single hub it is optional.
 _HUB_TARGET_SCHEMA = probatio.Schema({probatio.Optional(ATTR_DEVICE_ID): str})
 _MOD_RESTART_SCHEMA = probatio.Schema(
     {
@@ -119,14 +117,7 @@ def _translate_errors(handler: _ServiceHandler) -> _ServiceHandler:
 
 
 async def _targeted_hubs(call: ServiceCall) -> list[HbtnCoordinator]:
-    """Return the loaded HbtnCoordinator(s) for the call.
-
-    A hub is selected by targeting any Habitron device (hub, router or module);
-    the owning config entry is resolved via the target. When no device is
-    targeted and exactly one hub is configured, that single hub is used (the
-    common case); with several hubs a target is required. Raises
-    ``ServiceValidationError`` when the call does not resolve to a loaded hub.
-    """
+    """Return the loaded HbtnCoordinator(s) targeted by the call."""
     loaded = hub_entries(call.hass)
     entry_ids = await async_extract_config_entry_ids(call)
     if entry_ids:
@@ -225,9 +216,7 @@ async def _async_update_entity(call: ServiceCall) -> None:
         if hub.owns_event_from(hub_id):
             await hub.update_entity(hub_id, mod_id, evnt, arg1, arg2, arg3, arg4, arg5)
             return
-    # No loaded hub owns this address yet. This is normally a brief startup
-    # race (the hub posts an event before its host is resolved); the next poll
-    # reconciles state, so drop the event quietly instead of raising an error.
+    # Usually a startup race; the next poll reconciles the state.
     _LOGGER.debug("No loaded SmartHub matches host %s; ignoring event", hub_id)
 
 
@@ -239,14 +228,7 @@ async def _async_dispatch_sc_command_for_device(
 ) -> bool:
     """Send a system command to the SC Touch module owning the device.
 
-    Returns True when a matching module was found and dispatched to.
-    Walks the device identifiers and tries each loaded hub — works
-    with multiple configured SmartHubs.
-
-    Takes the identifiers rather than the ``DeviceEntry`` they came from:
-    that is all this needs, and the registry's return type is spelled
-    differently across Home Assistant versions (it gained
-    ``ChildDeviceEntry``).
+    Returns True when a matching module was found on any loaded hub.
     """
     for identifier in identifiers:
         if identifier[0] != DOMAIN:

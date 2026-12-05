@@ -27,7 +27,7 @@ from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_BINARY_SENSORS, SeaBinarySensor, SeaConfigEntry
 
 PARALLEL_UPDATES = 1
-TYPE_DIAG = 10  # diagnostic entity, hidden by default (was interfaces.TYPE_DIAG)
+TYPE_DIAG = 10
 
 
 async def async_setup_entry(
@@ -105,11 +105,9 @@ class HbtnBinSensor(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
         self._module: Module = module
         self._nmbr: int = sens_or_inpt.nmbr
         if sens_or_inpt.type < 0:
-            # Entity will not show up
+            # Negative type marks a disabled bus member.
             self._attr_entity_registry_enabled_default = False
 
-    # To link this entity to its device, this property must return an
-    # identifiers value matching that used in the module
     @property
     def device_info(self) -> DeviceInfo:
         """Return information to link this entity with the correct device."""
@@ -226,13 +224,11 @@ class HbtnState(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
         self._attr_name: str = state.name
         if state.type == TYPE_DIAG:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
-            self._attr_entity_registry_enabled_default = False  # initially be disabled
+            self._attr_entity_registry_enabled_default = False
         if state.type < 0:
-            # Entity will not show up
+            # Negative type marks a disabled bus member.
             self._attr_entity_registry_enabled_default = False
 
-    # To link this entity to its device, this property must return an
-    # identifiers value matching that used in the module
     @property
     def device_info(self) -> DeviceInfo:
         """Return information to link this entity with the correct device."""
@@ -245,13 +241,7 @@ class HbtnState(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
 
 
 class ModuleHealthSensor(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
-    """Per-module operate-mode health, fed by HbtnCoordinator ``SYS_ERR`` events.
-
-    Bound to ``module.health`` (a one-byte fault bitmask, 0 = healthy). The
-    entity is a diagnostic ``problem`` sensor; the active fault codes/labels are
-    exposed as attributes. The user-facing "needs attention" surface is the
-    repairs issue raised alongside it (see ``health.py``).
-    """
+    """Per-module operate-mode health from the ``module.health`` fault bitmask."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "module_health"

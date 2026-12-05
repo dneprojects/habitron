@@ -45,7 +45,6 @@ async def async_setup_entry(
         ):
             new_devices.append(SpeechButton(hbt_module, coordinator))
         new_devices.append(RestartButton(hbt_module, coordinator))
-    # Router-level commands as buttons
     new_devices.extend(
         CollCmdButton(coll_cmd, coordinator) for coll_cmd in hbtn_rt.coll_commands
     )

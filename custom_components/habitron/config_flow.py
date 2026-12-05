@@ -51,11 +51,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 async def _own_ips(hass: HomeAssistant) -> set[str]:
-    """Return every local address of this Home Assistant host.
-
-    A multi-homed host -- LAN plus WLAN, a VPN, a container bridge -- has more
-    than one, and a hub running on this machine is reachable over any of them.
-    """
+    """Return every local address of this (possibly multi-homed) host."""
     return {str(ip) for ip in await network.async_get_enabled_source_ips(hass)}
 
 
@@ -105,8 +101,7 @@ async def validate_input(
 ) -> dict[str, Any]:
     """Validate the user input allows us to connect.
 
-    With the pairing secret of an entry the probe signs its commands: a
-    paired hub refuses unsigned ones.
+    A paired hub refuses unsigned commands, hence the optional secret.
     """
 
     host_input = data[CONF_HOST]
@@ -136,10 +131,7 @@ async def validate_input(
     if not result:
         raise CannotConnect
 
-    # ``test_connection`` returns an empty name when the TCP probe succeeds but
-    # the hub's metadata query gets no answer. Fall back to the probed address
-    # (the resolved own IP for the ``local`` sentinel) so the entry never ends
-    # up with a blank title.
+    # The name is empty when the metadata query got no answer.
     return {"title": host_name or host_to_test}
 
 
@@ -201,12 +193,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def _async_hub_pairing(
         self, config: dict[str, Any]
     ) -> config_entries.ConfigFlowResult:
-        """Take the pairing secret of the SmartHub app on this machine.
-
-        A known hub just gets the secret and reloads, without any question;
-        the app's hub is reached as before (``local``), discovery carries no
-        address.
-        """
+        """Take the pairing secret of the SmartHub app on this machine."""
         mac = normalise_mac(str(config.get("mac", "")))
         secret = config.get("secret")
         if not mac or not valid_secret(secret):
@@ -416,11 +403,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_abort(reason="already_configured")
 
     async def _async_local_secret(self, host: str) -> bytes | None:
-        """Pairing secret for a probe of the hub app on this machine.
-
-        An unsigned probe of a paired hub is refused and makes the hub ask
-        for an integration update.
-        """
+        """Pairing secret for a probe of the hub app on this machine."""
         if host != CONF_DEFAULT_HOST and host not in await _own_ips(self.hass):
             return None
         for entry in self._hub_entries(include_ignore=False):

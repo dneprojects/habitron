@@ -33,16 +33,13 @@ from .ws_provider.binding import async_remove_bindings
 
 _LOGGER = logging.getLogger(__name__)
 
-# Per-module described-sensor keys that Beta 3.1.0b1 wrongly appended to the
-# unique_id; see _async_restore_legacy_sensor_ids.
+# Per-module sensor keys that 3.1.0b1 wrongly appended to the unique_id.
 _LEGACY_SUFFIXED_KEYS = ("humidity", "illuminance", "wind", "airquality")
 _LEGACY_UID_RE = re.compile(
     r"^(Mod_.+_snsr\d+)_(?:" + "|".join(_LEGACY_SUFFIXED_KEYS) + r")$"
 )
 
-# A rule answers with the unique_id an existing entity should carry, or
-# ``None`` when it does not apply. Keeping them in a list means a later rename
-# is one rule plus its test, not another migration pass of its own.
+# Returns the unique_id an existing entity should carry, or None.
 type UniqueIdRule = Callable[[er.RegistryEntry], str | None]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -74,21 +71,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
-    """Migrate an old config entry.
-
-    Version 1 stored the host under the integration-specific ``habitron_host``
-    key; version 2 uses Home Assistant's shared ``CONF_HOST``, matching what the
-    core integration expects. Rename it in place so nobody has to set the hub
-    up again -- the websocket token stays, it is still used for the
-    SmartController Touch and Assist connection.
-    """
+    """Migrate an old config entry."""
     if entry.version == 1:
         data = {**entry.data}
         if "habitron_host" in data:
             data[CONF_HOST] = data.pop("habitron_host")
-        # ``update_interval`` was dropped when the coordinator moved to a fixed
-        # SCAN_INTERVAL; nothing has read it since, so it does not need to be
-        # carried along.
         data.pop("update_interval", None)
         hass.config_entries.async_update_entry(
             entry, data=data, version=2, minor_version=1
@@ -104,8 +91,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -
         hass.config_entries.async_update_entry(entry, minor_version=3)
 
 
-# Long enough for the 5-minute statistics compile to have left the states
-# recorded before the update behind; they still carry the old shape.
+# Past the 5-minute statistics compile of states still in the old shape.
 _STATISTICS_FIX_DELAY: Final = timedelta(minutes=15)
 
 # Sensors that lost their state class; their statistics are cleared.
@@ -188,13 +174,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
     _async_cleanup_stale_devices(hass, entry, coordinator)
     _async_cleanup_group0_mode_entities(hass, entry, coordinator)
 
-    # Before the platforms register anything, so an entity comes up
-    # under its final id and no duplicate is ever created.
+    # Before the platforms register, so no duplicate entity is ever created.
     _async_migrate_unique_ids(
         hass, entry, (*_UNIQUE_ID_RULES, _uid_scheme_rule(coordinator))
     )
 
-    # Mirror per-module operate-mode faults (SYS_ERR) into repairs issues.
     async_setup_module_health_issues(hass, entry, coordinator)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -284,13 +268,7 @@ def _async_cleanup_group0_mode_entities(
     entry: HabitronConfigEntry,
     coordinator: HbtnCoordinator,
 ) -> None:
-    """Remove the mode selects of a module that sits in group 0.
-
-    Those three said exactly what the router's own three say -- a module in
-    group 0 has no mode of its own -- so they are no longer created. Without
-    this they would linger in the registry as restored, unavailable entities.
-    Idempotent: after the first run there is nothing left to find.
-    """
+    """Remove the no longer created mode selects of a module in group 0."""
     ent_reg = er.async_get(hass)
     for module in coordinator.router.modules:
         if getattr(module, "group", 0) != 0:
@@ -310,16 +288,7 @@ def _async_cleanup_group0_mode_entities(
 
 
 def _legacy_suffixed_sensor_uid(ent: er.RegistryEntry) -> str | None:
-    """Undo the Beta 3.1.0b1 per-module sensor unique_id churn.
-
-    3.1.0b1 appended the description ``key`` to every described sensor's
-    unique_id, including per-module humidity/illuminance/wind/airquality whose
-    ``nmbr`` was already unique. That changed their unique_id, so Home Assistant
-    registered fresh entities and (under 2026.6) rewrote the entity_ids
-    (``sensor.<area>_<device>_<name>``). The suffix is now restricted to the
-    colliding router streams (current/voltage/timeout), so realign the
-    per-module sensors with the original ``Mod_{uid}_snsr{nmbr}`` id.
-    """
+    """Strip the key suffix 3.1.0b1 appended to per-module sensor ids."""
     if ent.domain != "sensor":
         return None
     match = _LEGACY_UID_RE.match(ent.unique_id or "")
@@ -329,10 +298,7 @@ def _legacy_suffixed_sensor_uid(ent: er.RegistryEntry) -> str | None:
 _UNIQUE_ID_RULES: tuple[UniqueIdRule, ...] = (_legacy_suffixed_sensor_uid,)
 
 
-# Every entity id this integration ever wrote, mapped onto the scheme the core
-# integration uses: ``{device uid}_{key}``, lower case, no prefix. The old ids
-# grew a ``Mod_``/``Rt_``/``Hub_`` prefix that said module even for the router
-# and the hub, and keys that were abbreviations or display names with spaces.
+# Every unique id ever written, mapped onto the ``{device uid}_{key}`` scheme.
 _UID_REWRITES: Final = [
     (re.compile(r"^Mod_(?P<u>.+)_ekey_ident_name$"), "{u}_ekey_user_name"),
     (re.compile(r"^Mod_(?P<u>.+)_ekey_fngr_ident$"), "{u}_ekey_finger_name"),
@@ -349,7 +315,6 @@ _UID_REWRITES: Final = [
         "{u}_{k}_0",
     ),
     (re.compile(r"^Mod_(?P<u>.+)_client_(?P<k>.+)$"), "{u}_client_{k}"),
-    # buttons
     (re.compile(r"^Mod_(?P<u>.+)_ccmd(?P<n>\d+)$"), "{u}_collective_command_{n}"),
     (re.compile(r"^Mod_(?P<u>.+)_dcmd(?P<n>\d+)$"), "{u}_direct_command_{n}"),
     (re.compile(r"^Mod_(?P<u>.+)_vcmd(?P<n>\d+)$"), "{u}_vis_command_{n}"),
@@ -359,11 +324,7 @@ _UID_REWRITES: Final = [
     (re.compile(r"^Mod_(?P<u>.+)_restartfwdtable$"), "{u}_restart_forward_table"),
     (re.compile(r"^Rt_(?P<u>.+)_restart_all$"), "{u}_restart_all_modules"),
     (re.compile(r"^Mod_(?P<u>.+)_Activate voice input$"), "{u}_activate_voice_input"),
-    # switch / light / cover / number / binary_sensor
-    # "Contoller" is not a typo in this pattern: that spelling shipped until the
-    # display name was corrected, and the id was built from that name at the
-    # time -- so the correction silently changed the id and every installation
-    # from before it still carries the misspelt one, dead ever since.
+    # The misspelt "Contoller" shipped in ids too.
     (
         re.compile(r"^Mod_(?P<u>.+)_Climate Cont(?:r)?oller 2$"),
         "{u}_climate_controller_2",
@@ -378,10 +339,8 @@ _UID_REWRITES: Final = [
     (re.compile(r"^Mod_(?P<u>.+)_in(?P<n>\d+)$"), "{u}_input_{n}"),
     (re.compile(r"^Mod_(?P<u>.+)_evnt(?P<n>\d+)$"), "{u}_event_{n}"),
     (re.compile(r"^Mod_(?P<u>.+)_u(?P<n>\d+)$"), "{u}_ekey_user_{n}"),
-    # Not ``\d+``: the suffix is the GSM number's name with spaces and hyphens
-    # stripped, so it can carry a "+" or be a plain label like "Chef".
+    # The suffix is the GSM number's name, so it may hold "+" or letters.
     (re.compile(r"^Mod_(?P<u>.+)_sms(?P<n>.+)$"), "{u}_sms_{n}"),
-    # select / update / misc
     (re.compile(r"^Rt_(?P<u>.+)_group_0_(?P<k>.+)$"), "{u}_group_0_{k}"),
     (
         re.compile(r"^Hub_(?P<u>.+)_Logginglevel(?P<k>console|file)$"),
@@ -396,12 +355,10 @@ _UID_REWRITES: Final = [
     (re.compile(r"^Mod_(?P<u>.+)_(?P<k>[a-z0-9_]+)$"), "{u}_{k}"),
 ]
 
-# The set-value number used ``48 + nmbr`` -- an ASCII digit offset that was
-# never applied as one -- while the bus and the hub's own screen count from 1.
+# The set-value number used ``48 + nmbr``; the bus counts from 1.
 _SET_VALUE_RE: Final = re.compile(r"^Mod_(?P<u>.+)_number(?P<n>\d+)$")
 
-# ``snsr<n>`` and ``perc<n>`` do not say which reading they are; only the bus
-# model does. It is built by the time this runs.
+# ``snsr<n>`` and ``perc<n>`` only resolve via the (already built) bus model.
 _MEMBER_KEYS: Final = {
     "Temperature": "temperature",
     "Temperature ext.": "temperature_external",
@@ -410,9 +367,7 @@ _MEMBER_KEYS: Final = {
     "Wind": "wind",
     "Windpeak": "wind_peak",
     "Airquality": "airquality",
-    # Both spellings: the reading is a *usage* percentage, and the library
-    # names it that way now. Entries grown under the old label still have
-    # to map onto the same key, or their ids would not migrate.
+    # Old and current library labels.
     "Memory free": "memory_usage",
     "Memory usage": "memory_usage",
     "Disk free": "disk_usage",
@@ -442,11 +397,7 @@ def _uid_scheme_rule(coordinator: HbtnCoordinator) -> UniqueIdRule:
     def rule(ent: er.RegistryEntry) -> str | None:
         uid = ent.unique_id or ""
         if ent.domain == "notify" and uid.endswith("_msg"):
-            # The display notify removed in v2.10.0. Most of these entries were
-            # already stripped of their ``Mod_`` prefix by the v3.3.0 rename, so
-            # the bare form is what is actually out there -- and being bare, it
-            # is not something the unmapped-id warning would have caught. Both
-            # spellings are handled here so neither needs its own rule.
+            # The display notify of v2.10.0, with or without ``Mod_`` prefix.
             base = uid.removeprefix("Mod_").removesuffix("_msg")
             return f"{base}_message"
         if (m := _SET_VALUE_RE.match(uid)) is not None:
@@ -462,9 +413,7 @@ def _uid_scheme_rule(coordinator: HbtnCoordinator) -> UniqueIdRule:
             if (m := pattern.match(uid)) is not None:
                 return template.format(**m.groupdict())
         if uid.startswith(("Mod_", "Rt_", "Hub_", "mod_")):
-            # An id in the old shape that no rule claims. It would be left
-            # behind while the platform registers a new entity beside it, so
-            # say so rather than let it pass silently.
+            # Would be left behind beside a newly registered entity.
             _LOGGER.warning(
                 "Habitron: no id migration for %s (%s); it will be left as it is",
                 uid,
@@ -480,17 +429,9 @@ def _async_migrate_unique_ids(
     entry: HabitronConfigEntry,
     rules: Iterable[UniqueIdRule],
 ) -> None:
-    """Rewrite this entry's entity unique_ids, once and idempotently.
+    """Rewrite this entry's entity unique_ids; the first answering rule wins.
 
-    Each rule is handed a registry entry and returns the id that entry should
-    carry, or ``None`` to leave it alone; the first rule to answer wins. Runs
-    before the platforms are forwarded, so an entity comes up under its final
-    id and no duplicate is ever created.
-
-    Where the target id already exists -- an installation that ran under both
-    schemes and so has both entities -- the stale entry is removed rather than
-    renamed: Home Assistant refuses a duplicate unique_id, and the entity
-    already carrying the target is the one the platform is about to claim.
+    If the target id already exists, the stale entry is removed instead.
     """
     ent_reg = er.async_get(hass)
     migrated = 0
@@ -516,6 +457,4 @@ def _async_migrate_unique_ids(
                 ent_reg.async_update_entity(ent.entity_id, new_unique_id=new_uid)
             migrated += 1
             break
-    # Confirmed by the 3.3.0b1 beta: non-zero once, zero on every start after.
-    # Kept as a debug line so a support log still shows whether a migration ran.
     _LOGGER.debug("Habitron: migrated %d entity unique_ids", migrated)

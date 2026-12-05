@@ -1,9 +1,4 @@
-"""Minimal Android binary XML (AXML) reader.
-
-Extracts the ``android:versionName`` attribute from an APK's
-``AndroidManifest.xml``. Replaces the ``apkutils`` dependency for the
-single operation actually needed by the update platform; nothing else
-of the AXML spec is implemented.
+"""Minimal Android binary XML reader for an APK's ``versionName``.
 
 Format reference: AOSP ``frameworks/base/include/androidfw/ResourceTypes.h``.
 """
@@ -21,13 +16,7 @@ _NOT_FOUND = 0xFFFFFFFF
 
 
 def read_apk_version_name(apk_path: Path) -> str | None:
-    """Return ``android:versionName`` from an APK, or ``None`` on any failure.
-
-    The function deliberately never raises: a corrupted APK, a missing
-    manifest entry, an unexpected AXML layout or a malformed string pool
-    all produce ``None`` so the caller (the update entity) can treat them
-    uniformly as "version unknown".
-    """
+    """Return ``android:versionName`` from an APK, or ``None`` on any failure."""
     try:
         with zipfile.ZipFile(apk_path) as zf, zf.open("AndroidManifest.xml") as f:
             manifest = f.read()
@@ -77,9 +66,7 @@ def _parse_string_pool(data: bytes, offset: int) -> list[str]:
     for rel_off in str_offsets:
         pos = strings_base + rel_off
         if is_utf8:
-            # The format stores a u16 length first (for compatibility), then
-            # the u8 length. Each can be 1 or 2 bytes depending on a high-bit
-            # flag. Only the u8 length is needed to decode.
+            # A u16 length, then the u8 length (each 1 or 2 bytes); use the latter.
             pos += 2 if data[pos] & 0x80 else 1
             u8_byte = data[pos]
             if u8_byte & 0x80:
@@ -123,10 +110,7 @@ def _read_version_name(
         _a_ns, a_name, a_raw = struct.unpack_from("<III", data, a_off)
         if _string_at(strings, a_name) != "versionName":
             continue
-        # Each attribute carries both a raw string ref and a typed value.
-        # The raw ref is the canonical place for string attributes; the
-        # typed value is used when the attribute is something other than
-        # a string (resource ref, integer, ...).
+        # String attributes use the raw ref, others the typed value.
         if a_raw != _NOT_FOUND:
             return _string_at(strings, a_raw)
         _size, _res0, t_type, t_data = struct.unpack_from("<HBBI", data, a_off + 12)

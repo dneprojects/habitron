@@ -49,21 +49,9 @@ class HbtnDisplayText(CoordinatorEntity[HbtnCoordinator], TextEntity):
 
     @habitron_command
     async def async_set_value(self, value: str) -> None:
-        """Show ``value`` on the module display.
+        """Show ``value``, resolved against the stored messages, on the display.
 
-        What is typed is resolved against the module's stored messages first --
-        by name, or by the number printed in front of it in the list, spacing
-        ignored either way -- and it is that *resolved* text which goes to the
-        display and stays in this entity, so typing "3" leaves the message
-        behind that id standing here. Anything matching no stored message goes
-        out unchanged. An empty value clears the display.
-
-        Everything is sent as display text (``1E 11 01``). Triggering a stored
-        message by its id (``1E 11 03``) is not an option: the HbtnCoordinator
-        acknowledges that command on the bus with ``OK`` but logs "Meldung auf
-        Zeit setzen noch nicht implementiert" and never passes it on to the
-        module -- with any display time, the id's own text included. Resolving
-        here does what the hub would have done anyway.
+        Sent as text: the hub acknowledges but never forwards ``1E 11 03``.
         """
         _nmbr, label = resolve_stored_message(self._module.messages, value)
         await self.coordinator.client.send_message_text(self._module.addr, label)
