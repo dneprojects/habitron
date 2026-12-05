@@ -3,6 +3,12 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b6
+- Beta. Needs habitron_client 2.7.3.
+- Fixed: false repair notice "Router system error".
+- Changed: voice satellite: start conversation keeps the context, ask question works, announcements wait until played.
+- Note: automations with Habitron device triggers for inputs (short/long press) must use the triggers "Button pressed", "Button held" or "Button hold ended".
+
 ## v3.4.9b5
 - Beta. Changed: Habitron actions such as hub or module restart need an admin; `update_entity` also allows the owner of the configured token.
 - Changed: an SC Touch panel only accepts the HA user it was first connected with, an admin, or the new option "Panel user"; a different user raises a repair notice.

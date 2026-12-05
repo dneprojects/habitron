@@ -4,7 +4,12 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
-## Unreleased
+## v3.4.9b6
+
+### Cleanup and satellite
+- Sensors driven by entity descriptions; shared area helper in binary_sensor
+  and event; dead WebRTC provider registration removed; comments trimmed.
+- habitron_client 2.7.3: `sys_ok` false only for an explicit fault flag.
 
 ### Assist satellite on HA's satellite API
 - Panel runs go through `async_accept_pipeline_from_satellite`; the base class
