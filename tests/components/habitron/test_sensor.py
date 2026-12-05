@@ -13,6 +13,7 @@ from habitron_client import (
     Module,
     Router,
     Sensor,
+    SmartController,
     SmartHub,
     async_build_hub,
 )
@@ -24,16 +25,35 @@ from custom_components.habitron.const import DOMAIN, SCAN_INTERVAL
 from custom_components.habitron.coordinator import HbtnCoordinator
 from custom_components.habitron.sensor import (
     AIRQUALITY_DESCRIPTION,
+    ANALOG_DESCRIPTION,
+    CPU_FREQUENCY_DESCRIPTION,
+    CPU_LOAD_DESCRIPTION,
+    CPU_TEMPERATURE_DESCRIPTION,
     CURRENT_DESCRIPTION,
+    DISK_DESCRIPTION,
+    EKEY_FINGER_DESCRIPTION,
+    EKEY_FINGER_NAME_DESCRIPTION,
+    EKEY_ID_DESCRIPTION,
+    EKEY_USER_NAME_DESCRIPTION,
+    HUB_DIAGS,
+    HUB_SENSORS,
     HUMIDITY_DESCRIPTION,
     ILLUMINANCE_DESCRIPTION,
+    MEMORY_DESCRIPTION,
+    POWER_TEMP_DESCRIPTION,
+    STATUS_DESCRIPTION,
+    TEMP_DESCRIPTION,
+    TEMP_EXT_DESCRIPTION,
     TIMEOUT_DESCRIPTION,
     VOLTAGE_DESCRIPTION,
     WIND_DESCRIPTION,
-    EKeyFingerNameSensor,
-    EKeyUserNameSensor,
+    HabitronClientSensor,
     HbtnDescribedSensor,
+    HbtnHostSensor,
     HbtnSensorEntityDescription,
+    LogicSensor,
+    _module_sensor_descriptions,
+    async_setup_entry,
 )
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.config_entries import ConfigEntryState
@@ -235,14 +255,13 @@ async def test_router_sensor_subscribes_to_member(
     getattr(module, source)[0].remove_listener.assert_called_once()
 
 
-def test_described_sensor_inherits_measurement_state_class() -> None:
-    """All described sensors are MEASUREMENT state-class (inherited from base)."""
+def test_described_sensor_has_measurement_state_class() -> None:
+    """A described measurement sensor carries the MEASUREMENT state class."""
     module = _make_module()
     sensor_desc = _make_sensor_descriptor()
     coord = MagicMock(spec=DataUpdateCoordinator)
     entity = HbtnDescribedSensor(module, sensor_desc, coord, 0, HUMIDITY_DESCRIPTION)
-    # State class comes from HbtnSensor base.
-    assert entity._attr_state_class is SensorStateClass.MEASUREMENT
+    assert entity.state_class is SensorStateClass.MEASUREMENT
 
 
 @pytest.mark.parametrize(
@@ -269,7 +288,7 @@ def test_module_sensor_unique_id_has_no_key_suffix(
     sensor_desc = _make_sensor_descriptor()
     coord = MagicMock(spec=DataUpdateCoordinator)
     entity = HbtnDescribedSensor(module, sensor_desc, coord, 0, description)
-    assert description.disambiguate is False
+    assert description.numbered is False
     assert entity.unique_id == f"{module.uid}_{description.key}"
 
 
@@ -285,30 +304,8 @@ def test_router_sensor_unique_id_keeps_key_suffix(
     sensor_desc = _make_sensor_descriptor(type_=1)
     coord = MagicMock(spec=DataUpdateCoordinator)
     entity = HbtnDescribedSensor(module, sensor_desc, coord, 0, description)
-    assert description.disambiguate is True
+    assert description.numbered is True
     assert entity.unique_id == f"{module.uid}_{description.key}_0"
-
-
-# Note: the full-integration setup smoke test lives in test_init once every
-# platform is migrated (it loads all platforms via ``setup_integration``).
-
-
-# ---------- Additional tests for non-described sensor classes ----------
-
-
-from custom_components.habitron.sensor import (  # noqa: E402
-    AnalogSensor,
-    EKeySensorFngr,
-    EKeySensorId,
-    FrequencySensor,
-    HbtnDiagSensor,
-    HbtnSensor,
-    LogicSensor,
-    PercSensor,
-    StatusSensor,
-    TemperatureDSensor,
-    TemperatureSensor,
-)
 
 
 def _make_hbtnsensor_module() -> MagicMock:
@@ -321,100 +318,93 @@ def _make_hbtnsensor_module() -> MagicMock:
     return mod
 
 
-def test_hbtnsensor_base_init_and_update() -> None:
-    """Base HbtnSensor stores module, unique_id, name and reads from sensors."""
+@pytest.mark.parametrize(
+    ("name", "keys"),
+    [
+        pytest.param("Temperature", ("temperature",), id="temperature"),
+        pytest.param("Temperature 2", ("temperature",), id="temperature-prefix"),
+        pytest.param("Temperature ext.", ("temperature_external",), id="external"),
+        pytest.param("Humidity", ("humidity",), id="humidity"),
+        pytest.param(
+            "Identifier", ("ekey_identifier", "ekey_user_name"), id="identifier"
+        ),
+        pytest.param("Finger", ("ekey_finger", "ekey_finger_name"), id="finger"),
+        pytest.param("SomethingElse", (), id="unmapped"),
+    ],
+)
+def test_module_sensor_descriptions_by_member_name(
+    name: str, keys: tuple[str, ...]
+) -> None:
+    """Each module sensor member maps to its descriptions by name."""
+    descriptions = _module_sensor_descriptions(name)
+    assert tuple(description.key for description in descriptions) == keys
+
+
+def test_temperature_sensor_named_after_its_member() -> None:
+    """A module temperature keeps the member name and a bare key unique id."""
     mod = _make_hbtnsensor_module()
     desc = _make_sensor_descriptor(name="Temperature", type_=1)
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = HbtnSensor(mod, desc, coord, 5)
+    entity = HbtnDescribedSensor(
+        mod, desc, MagicMock(spec=DataUpdateCoordinator), 5, TEMP_DESCRIPTION
+    )
     entity.async_write_ha_state = MagicMock()
-    # The base class no longer names anything; each concrete class does.
-    assert entity.unique_id is None
+    assert entity.unique_id == "MOD-1_temperature"
     assert entity.name == "Temperature"
-    assert entity._attr_state_class is SensorStateClass.MEASUREMENT
+    assert entity.state_class is SensorStateClass.MEASUREMENT
+    assert entity.entity_registry_enabled_default is True
     entity._handle_coordinator_update()
     assert entity._attr_native_value == 23.5
 
 
-def test_temperature_sensor_disables_temperature_ext() -> None:
+def test_temperature_ext_disabled_by_default() -> None:
     """A ``Temperature ext.`` sensor is disabled by default."""
     mod = _make_hbtnsensor_module()
     desc = _make_sensor_descriptor(name="Temperature ext.")
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = TemperatureSensor(mod, desc, coord, 0)
-    assert entity._attr_entity_registry_enabled_default is False
-    assert entity._attr_device_class is SensorDeviceClass.TEMPERATURE
-
-
-def test_temperature_sensor_normal_stays_enabled() -> None:
-    """A regular temperature sensor stays enabled by default."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name="Temperature")
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = TemperatureSensor(mod, desc, coord, 0)
-    assert getattr(entity, "_attr_entity_registry_enabled_default", True) is not False
+    entity = HbtnDescribedSensor(
+        mod, desc, MagicMock(spec=DataUpdateCoordinator), 0, TEMP_EXT_DESCRIPTION
+    )
+    assert entity.unique_id == "MOD-1_temperature_external"
+    assert entity.entity_registry_enabled_default is False
+    assert entity.device_class is SensorDeviceClass.TEMPERATURE
 
 
 def test_analog_sensor_unique_id_and_value() -> None:
-    """AnalogSensor uses an adin-prefixed unique id and reads analogins."""
+    """An analog input is numbered and reads analogins."""
     mod = _make_hbtnsensor_module()
     desc = _make_sensor_descriptor(name="Analog 1")
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = AnalogSensor(mod, desc, coord, 0)
+    entity = HbtnDescribedSensor(
+        mod, desc, MagicMock(spec=DataUpdateCoordinator), 0, ANALOG_DESCRIPTION
+    )
     entity.async_write_ha_state = MagicMock()
     assert entity.unique_id == "MOD-1_analog_in_0"
+    assert entity.name == "Analog 1"
     entity._handle_coordinator_update()
     assert entity._attr_native_value == 75
 
 
-def test_ekey_sensor_id_unique_id_and_passthrough() -> None:
-    """EKeySensorId is a simple sensor exposing the raw identifier value."""
+@pytest.mark.parametrize(
+    ("description", "unique_id"),
+    [
+        pytest.param(EKEY_ID_DESCRIPTION, "MOD-1_ekey_identifier", id="id"),
+        pytest.param(EKEY_FINGER_DESCRIPTION, "MOD-1_ekey_finger", id="finger"),
+    ],
+)
+def test_ekey_raw_sensors_pass_the_value_through(
+    description: HbtnSensorEntityDescription, unique_id: str
+) -> None:
+    """The raw ekey sensors expose the member value without a state class."""
     mod = _make_hbtnsensor_module()
     desc = _make_sensor_descriptor(name="Identifier")
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = EKeySensorId(mod, desc, coord, 0)
+    entity = HbtnDescribedSensor(
+        mod, desc, MagicMock(spec=DataUpdateCoordinator), 0, description
+    )
     entity.async_write_ha_state = MagicMock()
-    assert entity.unique_id == "MOD-1_ekey_identifier"
-    assert entity.translation_key == "ekey_id"
+    assert entity.unique_id == unique_id
+    assert entity.translation_key == description.translation_key
     assert entity.state_class is None
+    assert not hasattr(entity, "_attr_name")
     entity._handle_coordinator_update()
     assert entity._attr_native_value == 23.5
-
-
-def test_ekey_sensor_fngr_unique_id_and_passthrough() -> None:
-    """EKeySensorFngr exposes the raw finger value via the base updater."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name="Finger")
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = EKeySensorFngr(mod, desc, coord, 0)
-    entity.async_write_ha_state = MagicMock()
-    assert entity.unique_id == "MOD-1_ekey_finger"
-    assert entity.translation_key == "ekey_finger"
-    assert entity.state_class is None
-    entity._handle_coordinator_update()
-    assert entity._attr_native_value == 23.5
-
-
-def test_hbtn_diag_sensor_disabled_by_default() -> None:
-    """HbtnDiagSensor entities are diagnostic and disabled by default."""
-    mod = _make_hbtnsensor_module()
-    diag = _make_sensor_descriptor(name="CPU")
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = HbtnDiagSensor(mod, diag, coord, 0)
-    entity.async_write_ha_state = MagicMock()
-    assert entity._attr_entity_registry_enabled_default is False
-    entity._handle_coordinator_update()
-    assert entity._attr_native_value == 99.9
-
-
-def test_temperature_d_sensor_attributes() -> None:
-    """TemperatureDSensor is a Celsius diagnostic temperature."""
-    mod = _make_hbtnsensor_module()
-    diag = _make_sensor_descriptor(name="PowerTemp")
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = TemperatureDSensor(mod, diag, coord, 0)
-    assert entity._attr_device_class is SensorDeviceClass.TEMPERATURE
-    assert entity.unique_id == "MOD-1_power_temperature"
 
 
 def test_logic_sensor_unique_id_and_update() -> None:
@@ -445,74 +435,71 @@ def test_hub_reading_unavailable_while_the_host_query_fails(
     """A hub reading reports itself unavailable once its query stops answering.
 
     The host poll swallows its errors so a hiccup cannot take the bus entities
-    down with it; the cost is that the last value would stand forever, looking
-    live. Only the hub's readings follow that poll -- a bus sensor built from
-    the same class is untouched by it.
+    down with it; only the hub's readings follow that poll.
     """
     hub = MagicMock(spec=HbtnCoordinator)
     hub.host_readings_ok = readings_ok
     hub.last_update_success = True
     desc = _make_sensor_descriptor(name="Memory usage", type_=1)
 
-    host_entity = PercSensor(hub, desc, hub, 0)
+    host_entity = HbtnHostSensor(hub, desc, hub, 0, MEMORY_DESCRIPTION)
     assert host_entity.available is expected
 
-    coord = MagicMock(spec=HbtnCoordinator)
-    coord.last_update_success = True
-    bus_entity = PercSensor(_make_hbtnsensor_module(), desc, coord, 0)
+    bus_entity = HbtnDescribedSensor(
+        _make_hbtnsensor_module(), desc, hub, 0, TEMP_DESCRIPTION
+    )
     assert bus_entity.available is True
 
 
-def test_perc_sensor_diag_branch() -> None:
-    """A diagnostic PercSensor reads from diags rather than sensors."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name="cpu load", type_=TYPE_DIAG_CODE)
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = PercSensor(mod, desc, coord, 0)
-    entity.async_write_ha_state = MagicMock()
-    assert entity._attr_entity_category is not None
-    entity._handle_coordinator_update()
-    assert entity._attr_native_value == 99.9
-
-
-def test_frequency_sensor_diag_branch() -> None:
-    """A diagnostic FrequencySensor reads from diags rather than sensors."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name="cpu frequency", type_=TYPE_DIAG_CODE)
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = FrequencySensor(mod, desc, coord, 0)
-    entity.async_write_ha_state = MagicMock()
-    entity._handle_coordinator_update()
-    assert entity._attr_native_value == 99.9
-
-
-# ---------- Tests covering async_added/async_will_remove + setup_entry ----------
-
-
-from habitron_client import SmartController  # noqa: E402
-
-from custom_components.habitron.sensor import (  # noqa: E402
-    HabitronClientSensor,
-    LogicSensorPush,
-    async_setup_entry,
+@pytest.mark.parametrize(
+    "description",
+    [
+        MEMORY_DESCRIPTION,
+        DISK_DESCRIPTION,
+        CPU_LOAD_DESCRIPTION,
+        CPU_FREQUENCY_DESCRIPTION,
+        CPU_TEMPERATURE_DESCRIPTION,
+    ],
 )
+def test_hub_reading_unknown_until_the_first_host_poll(
+    description: HbtnSensorEntityDescription,
+) -> None:
+    """A hub reading has no value until a host poll succeeded."""
+    hub = _host_coordinator()
+    hub.host_diags_valid = False
+    desc = _make_sensor_descriptor(name="reading", type_=TYPE_DIAG_CODE)
+    entity = HbtnHostSensor(hub, desc, hub, 0, description)
+    entity.async_write_ha_state = MagicMock()
+    entity._handle_coordinator_update()
+    assert entity._attr_native_value is None
 
 
-def test_hbtnsensor_device_info_links_module() -> None:
-    """HbtnSensor.device_info points at the module uid."""
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        pytest.param(MEMORY_DESCRIPTION, 40.0, id="memory-from-sensors"),
+        pytest.param(CPU_LOAD_DESCRIPTION, 1500, id="load-from-diags"),
+        pytest.param(CPU_FREQUENCY_DESCRIPTION, 1500, id="frequency-from-diags"),
+    ],
+)
+def test_hub_reading_value_source(
+    description: HbtnSensorEntityDescription, expected: float
+) -> None:
+    """Memory and disk come from the hub sensors, CPU readings from its diags."""
+    hub = _host_coordinator()
+    desc = _make_sensor_descriptor(name="reading", type_=TYPE_DIAG_CODE)
+    entity = HbtnHostSensor(hub, desc, hub, 0, description)
+    entity.async_write_ha_state = MagicMock()
+    entity._handle_coordinator_update()
+    assert entity._attr_native_value == expected
+
+
+def test_described_sensor_device_info_links_module() -> None:
+    """device_info points at the module uid."""
     mod = _make_hbtnsensor_module()
     desc = _make_sensor_descriptor()
     coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = HbtnSensor(mod, desc, coord, 0)
-    assert ("habitron", "MOD-1") in entity.device_info.identifiers
-
-
-def test_hbtn_diag_sensor_device_info_links_module() -> None:
-    """HbtnDiagSensor.device_info points at the module uid."""
-    mod = _make_hbtnsensor_module()
-    diag = _make_sensor_descriptor()
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = HbtnDiagSensor(mod, diag, coord, 0)
+    entity = HbtnDescribedSensor(mod, desc, coord, 0, STATUS_DESCRIPTION)
     assert ("habitron", "MOD-1") in entity.device_info.identifiers
 
 
@@ -533,37 +520,67 @@ def _host_coordinator() -> MagicMock:
     return hub
 
 
+def _described(
+    description: HbtnSensorEntityDescription,
+    entity_class: type[HbtnDescribedSensor] = HbtnDescribedSensor,
+) -> Callable[[MagicMock, MagicMock, MagicMock], HbtnDescribedSensor]:
+    """Return a factory building a described entity of ``entity_class``."""
+    return lambda owner, member, coord: entity_class(
+        owner, member, coord, 0, description
+    )
+
+
 @pytest.mark.parametrize(
-    ("entity_cls", "make_owner", "make_member"),
+    ("build", "make_owner", "make_member"),
     [
-        pytest.param(AnalogSensor, _make_hbtnsensor_module, _make_sensor_descriptor),
-        pytest.param(EKeySensorId, _make_hbtnsensor_module, _make_sensor_descriptor),
-        pytest.param(EKeySensorFngr, _make_hbtnsensor_module, _make_sensor_descriptor),
-        pytest.param(LogicSensorPush, _make_hbtnsensor_module, _logic_member),
         pytest.param(
-            PercSensor,
+            _described(ANALOG_DESCRIPTION),
+            _make_hbtnsensor_module,
+            _make_sensor_descriptor,
+            id="analog",
+        ),
+        pytest.param(
+            _described(EKEY_ID_DESCRIPTION),
+            _make_hbtnsensor_module,
+            _make_sensor_descriptor,
+            id="ekey-id",
+        ),
+        pytest.param(
+            _described(EKEY_FINGER_DESCRIPTION),
+            _make_hbtnsensor_module,
+            _make_sensor_descriptor,
+            id="ekey-finger",
+        ),
+        pytest.param(
+            lambda owner, member, coord: LogicSensor(owner, member, coord, 0),
+            _make_hbtnsensor_module,
+            _logic_member,
+            id="logic",
+        ),
+        pytest.param(
+            _described(MEMORY_DESCRIPTION, HbtnHostSensor),
             _host_coordinator,
             lambda: _make_sensor_descriptor(name="Memory usage", type_=2),
-            id="PercSensor-host",
+            id="host-memory",
         ),
         pytest.param(
-            FrequencySensor,
+            _described(CPU_FREQUENCY_DESCRIPTION, HbtnHostSensor),
             _host_coordinator,
             lambda: _make_sensor_descriptor(name="CPU Frequency", type_=TYPE_DIAG_CODE),
-            id="FrequencySensor-host",
+            id="host-frequency",
         ),
         pytest.param(
-            TemperatureDSensor,
+            _described(CPU_TEMPERATURE_DESCRIPTION, HbtnHostSensor),
             _host_coordinator,
             lambda: _make_sensor_descriptor(
                 name="CPU Temperature", type_=TYPE_DIAG_CODE
             ),
-            id="TemperatureDSensor-host",
+            id="host-temperature",
         ),
     ],
 )
 async def test_push_sensor_listener_lifecycle(
-    entity_cls: type[HbtnSensor | HbtnDiagSensor],
+    build: Callable[[MagicMock, MagicMock, MagicMock], HbtnDescribedSensor],
     make_owner: Callable[[], MagicMock],
     make_member: Callable[[], MagicMock],
 ) -> None:
@@ -574,8 +591,7 @@ async def test_push_sensor_listener_lifecycle(
     """
     owner = make_owner()
     member = make_member()
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = entity_cls(owner, member, coord, 0)
+    entity = build(owner, member, MagicMock(spec=DataUpdateCoordinator))
     with patch(
         "homeassistant.helpers.update_coordinator."
         "CoordinatorEntity.async_added_to_hass",
@@ -591,8 +607,12 @@ async def test_push_sensor_listener_lifecycle(
 async def test_bus_power_temperature_is_not_subscribed() -> None:
     """Only the hub's readings bypass the CRC; a module diag follows the coordinator."""
     diag = _make_sensor_descriptor(name="PowerTemp", type_=TYPE_DIAG_CODE)
-    entity = TemperatureDSensor(
-        _make_hbtnsensor_module(), diag, MagicMock(spec=DataUpdateCoordinator), 0
+    entity = HbtnDescribedSensor(
+        _make_hbtnsensor_module(),
+        diag,
+        MagicMock(spec=DataUpdateCoordinator),
+        0,
+        POWER_TEMP_DESCRIPTION,
     )
     with patch(
         "homeassistant.helpers.update_coordinator."
@@ -601,28 +621,6 @@ async def test_bus_power_temperature_is_not_subscribed() -> None:
     ):
         await entity.async_added_to_hass()
     diag.add_listener.assert_not_called()
-
-
-def test_perc_sensor_normal_branch_reads_sensors() -> None:
-    """PercSensor for a non-DIAG type reads from module.sensors."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name="memory free", type_=1)
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = PercSensor(mod, desc, coord, 0)
-    entity.async_write_ha_state = MagicMock()
-    entity._handle_coordinator_update()
-    assert entity._attr_native_value == 23.5
-
-
-def test_frequency_sensor_normal_branch_reads_sensors() -> None:
-    """FrequencySensor for a non-DIAG type reads from module.sensors."""
-    mod = _make_hbtnsensor_module()
-    desc = _make_sensor_descriptor(name="cpu frequency", type_=1)
-    coord = MagicMock(spec=DataUpdateCoordinator)
-    entity = FrequencySensor(mod, desc, coord, 0)
-    entity.async_write_ha_state = MagicMock()
-    entity._handle_coordinator_update()
-    assert entity._attr_native_value == 23.5
 
 
 def test_habitron_client_sensor_init_battery_keys() -> None:
@@ -885,16 +883,34 @@ async def test_async_setup_entry_emits_all_sensor_types(hass: HomeAssistant) -> 
         mock_get.return_value = registry
         await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
 
-    assert any(isinstance(e, PercSensor) for e in added)
-    assert any(isinstance(e, TemperatureDSensor) for e in added)
-    assert any(isinstance(e, FrequencySensor) for e in added)
-    assert any(isinstance(e, AnalogSensor) for e in added)
-    assert any(isinstance(e, TemperatureSensor) for e in added)
-    assert any(isinstance(e, HbtnDescribedSensor) for e in added)
-    assert any(isinstance(e, EKeySensorId) for e in added)
-    assert any(isinstance(e, EKeySensorFngr) for e in added)
-    assert any(isinstance(e, LogicSensorPush) for e in added)
-    assert any(isinstance(e, StatusSensor) for e in added)
+    unique_ids = {e.unique_id for e in added}
+    assert unique_ids >= {
+        "HUB-1_memory_usage",
+        "HUB-1_disk_usage",
+        "HUB-1_cpu_frequency",
+        "HUB-1_cpu_load",
+        "HUB-1_cpu_temperature",
+        "MOD-1_analog_in_0",
+        "MOD-1_temperature",
+        "MOD-1_humidity",
+        "MOD-1_illuminance",
+        "MOD-1_wind",
+        "MOD-1_airquality",
+        "MOD-1_ekey_identifier",
+        "MOD-1_ekey_user_name",
+        "MOD-1_ekey_finger",
+        "MOD-1_ekey_finger_name",
+        "MOD-1_logic_0",
+        "MOD-1_module_status",
+        "MOD-1_power_temperature",
+        "MOD-1_client_battery_level",
+    }
+    assert all(
+        isinstance(e, HbtnHostSensor) is e.unique_id.startswith("HUB-1_")
+        for e in added
+        if isinstance(e, HbtnDescribedSensor)
+    )
+    assert any(isinstance(e, LogicSensor) for e in added)
     assert any(isinstance(e, HabitronClientSensor) for e in added)
 
 
@@ -955,7 +971,13 @@ def test_ekey_user_name_states(raw: int, expected: str | None) -> None:
     """
     module = _ekey_module()
     module.sensors[0].value = raw
-    entity = EKeyUserNameSensor(module, 0, MagicMock(spec=HbtnCoordinator), 0)
+    entity = HbtnDescribedSensor(
+        module,
+        _make_sensor_descriptor(name="Identifier"),
+        MagicMock(spec=HbtnCoordinator),
+        0,
+        EKEY_USER_NAME_DESCRIPTION,
+    )
     entity.async_write_ha_state = MagicMock()
     entity._handle_coordinator_update()
     assert entity._attr_native_value == expected
@@ -974,7 +996,13 @@ def test_ekey_finger_name_states(raw: int, expected: str | None) -> None:
     """The finger sensor reports a stable key, or nothing at all."""
     module = _ekey_module()
     module.sensors[0].value = raw
-    entity = EKeyFingerNameSensor(module, 0, MagicMock(spec=HbtnCoordinator), 0)
+    entity = HbtnDescribedSensor(
+        module,
+        _make_sensor_descriptor(name="Finger"),
+        MagicMock(spec=HbtnCoordinator),
+        0,
+        EKEY_FINGER_NAME_DESCRIPTION,
+    )
     entity.async_write_ha_state = MagicMock()
     entity._handle_coordinator_update()
     assert entity._attr_native_value == expected
@@ -1125,25 +1153,17 @@ async def test_member_updates_reach_states_while_the_bus_crc_is_unchanged(
 
 
 @pytest.mark.parametrize(
-    ("entity_cls", "name", "type_", "translation_key", "diagnostic"),
+    ("name", "type_", "translation_key", "diagnostic"),
     [
-        pytest.param(PercSensor, "Memory usage", 2, "memory_usage", True, id="memory"),
-        pytest.param(PercSensor, "Disk usage", 2, "disk_usage", True, id="disk"),
+        pytest.param("Memory usage", 2, "memory_usage", True, id="memory"),
+        pytest.param("Disk usage", 2, "disk_usage", True, id="disk"),
+        pytest.param("CPU load", TYPE_DIAG_CODE, "cpu_load", True, id="load"),
         pytest.param(
-            PercSensor, "CPU load", TYPE_DIAG_CODE, "cpu_load", True, id="load"
-        ),
-        pytest.param(
-            FrequencySensor,
-            "CPU Frequency",
-            TYPE_DIAG_CODE,
-            "cpu_frequency",
-            True,
-            id="frequency",
+            "CPU Frequency", TYPE_DIAG_CODE, "cpu_frequency", True, id="frequency"
         ),
     ],
 )
 def test_host_sensors_are_translated_diagnostics(
-    entity_cls: type[PercSensor | FrequencySensor],
     name: str,
     type_: int,
     translation_key: str,
@@ -1151,7 +1171,8 @@ def test_host_sensors_are_translated_diagnostics(
 ) -> None:
     """Host readings take their name and icon from the translations."""
     desc = _make_sensor_descriptor(name=name, type_=type_)
-    entity = entity_cls(_host_coordinator(), desc, MagicMock(), 0)
+    (description,) = {**HUB_SENSORS, **HUB_DIAGS}[name]
+    entity = HbtnHostSensor(_host_coordinator(), desc, MagicMock(), 0, description)
     assert entity.translation_key == translation_key
     assert not hasattr(entity, "_attr_name")
     assert not hasattr(entity, "_attr_icon")
@@ -1160,29 +1181,39 @@ def test_host_sensors_are_translated_diagnostics(
 
 
 @pytest.mark.parametrize(
-    ("diag_name", "translation_key"),
+    ("description", "translation_key"),
     [
-        pytest.param("CPU Temperature", "cpu_temperature", id="cpu"),
-        pytest.param("PowerTemp", "power_temp", id="power"),
+        pytest.param(CPU_TEMPERATURE_DESCRIPTION, "cpu_temperature", id="cpu"),
+        pytest.param(POWER_TEMP_DESCRIPTION, "power_temp", id="power"),
     ],
 )
 def test_temperature_diagnostics_are_translated(
-    diag_name: str, translation_key: str
+    description: HbtnSensorEntityDescription, translation_key: str
 ) -> None:
-    """Both temperature diagnostics are named by translation."""
-    diag = _make_sensor_descriptor(name=diag_name, type_=TYPE_DIAG_CODE)
-    entity = TemperatureDSensor(
-        _make_hbtnsensor_module(), diag, MagicMock(spec=DataUpdateCoordinator), 0
+    """Both temperature diagnostics are named by translation and hidden."""
+    diag = _make_sensor_descriptor(name="Temp", type_=TYPE_DIAG_CODE)
+    entity = HbtnDescribedSensor(
+        _make_hbtnsensor_module(),
+        diag,
+        MagicMock(spec=DataUpdateCoordinator),
+        0,
+        description,
     )
     assert entity.translation_key == translation_key
     assert not hasattr(entity, "_attr_name")
+    assert entity.entity_category is EntityCategory.DIAGNOSTIC
+    assert entity.entity_registry_enabled_default is False
 
 
 def test_module_status_is_categorical() -> None:
     """The status code is no measurement; its icon comes from icons.json."""
     diag = _make_sensor_descriptor(name="Status", type_=TYPE_DIAG_CODE)
-    entity = StatusSensor(
-        _make_hbtnsensor_module(), diag, MagicMock(spec=DataUpdateCoordinator), 0
+    entity = HbtnDescribedSensor(
+        _make_hbtnsensor_module(),
+        diag,
+        MagicMock(spec=DataUpdateCoordinator),
+        0,
+        STATUS_DESCRIPTION,
     )
     assert entity.translation_key == "module_status"
     assert entity.state_class is None
