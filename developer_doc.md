@@ -4,6 +4,18 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## Unreleased
+
+### Assist satellite on HA's satellite API
+- Panel runs go through `async_accept_pipeline_from_satellite`; the base class
+  sets the state, keeps the conversation id and the extra system prompt of
+  `start_conversation`, and supports `ask_question`.
+- `ws_provider/voice_pipeline.PanelRun` streams the TTS audio from the
+  pipeline events; panel messages are unchanged.
+- `async_announce` waits for `habitron/tts_playback_finished` (10 s for the
+  preannounce, 60 s for the announcement); after a pipeline answer the same
+  message calls `tts_response_finished`.
+
 ## v3.4.9b5
 
 ### Review of the platforms outside the core PR

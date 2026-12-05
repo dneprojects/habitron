@@ -10,7 +10,6 @@ from homeassistant.components.assist_pipeline import PipelineEventType
 
 # AssistSatelliteState is only exposed on the .entity module, mirroring the
 # integration source's own import.
-from homeassistant.components.assist_satellite.entity import AssistSatelliteState  # pylint: disable=home-assistant-component-root-import
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -45,6 +44,13 @@ def _make_sat(hass: HomeAssistant | None = None) -> HbtnAssistSat:
     return sat
 
 
+def _panel_reports_playback_end(sat: HbtnAssistSat) -> None:
+    """Make the panel report the end of every playback right away."""
+    sat._provider.async_send_json_message = AsyncMock(
+        side_effect=lambda *_args: sat.playback_finished()
+    )
+
+
 def test_assist_sat_init_seeds_attrs() -> None:
     """__init__ wires unique id, device info and supported features."""
     sat = _make_sat()
@@ -54,27 +60,11 @@ def test_assist_sat_init_seeds_attrs() -> None:
     assert sat.recognition_disabled is False
 
 
-def test_set_listening_processing_responding_idle_callbacks() -> None:
-    """Each state-setter callback flips the entity's state."""
-
-    sat = _make_sat()
-    sat._set_state = MagicMock()
-
-    sat.set_listening()
-    sat._set_state.assert_called_with(AssistSatelliteState.LISTENING)
-    sat.set_processing()
-    sat._set_state.assert_called_with(AssistSatelliteState.PROCESSING)
-    sat.set_responding()
-    sat._set_state.assert_called_with(AssistSatelliteState.RESPONDING)
-    sat.set_idle()
-    sat._set_state.assert_called_with(AssistSatelliteState.IDLE)
-
-
 async def test_async_start_conversation_without_announcement() -> None:
     """Without a start_announcement, only the start_streaming WS message is sent."""
     sat = _make_sat()
     sat.async_announce = AsyncMock()
-    await sat.async_start_conversation(None)
+    await sat.async_start_conversation(MagicMock(media_id=""))
     sat.async_announce.assert_not_awaited()
     sat._provider.async_send_json_message.assert_awaited()
 
@@ -94,6 +84,7 @@ async def test_async_announce_without_preannounce_sends_main_url() -> None:
     announcement = MagicMock()
     announcement.preannounce_media_id = None
     announcement.media_id = "media-source://x"
+    _panel_reports_playback_end(sat)
     await sat.async_announce(announcement)
     sat._provider.async_send_json_message.assert_awaited()
     assert sat._provider.async_send_json_message.await_count == 1
@@ -105,8 +96,8 @@ async def test_async_announce_with_preannounce_sends_both_messages() -> None:
     announcement = MagicMock()
     announcement.preannounce_media_id = "media-source://pre"
     announcement.media_id = "media-source://main"
-    with patch("asyncio.sleep", new=AsyncMock()):
-        await sat.async_announce(announcement)
+    _panel_reports_playback_end(sat)
+    await sat.async_announce(announcement)
     assert sat._provider.async_send_json_message.await_count == 2
 
 
@@ -159,23 +150,20 @@ def _make_pipeline_event(event_type: object, data: dict | None = None) -> MagicM
     return event
 
 
-def test_on_pipeline_event_intent_start_sets_processing() -> None:
-    """INTENT_START events flip the entity into PROCESSING state."""
-
+def test_on_pipeline_event_reaches_the_panel_run() -> None:
+    """Pipeline events go to the run streaming to the panel."""
     sat = _make_sat()
-    sat.set_processing = MagicMock()
-    sat.on_pipeline_event(_make_pipeline_event(PipelineEventType.INTENT_START))
-    sat.set_processing.assert_called()
+    sat.panel_run = MagicMock()
+    event = _make_pipeline_event(PipelineEventType.TTS_END)
+    sat.on_pipeline_event(event)
+    sat.panel_run.on_event.assert_called_once_with(event)
 
 
-def test_on_pipeline_event_tts_start_sets_responding() -> None:
-    """TTS_START events flip the entity into RESPONDING + clear not_recognized."""
-
+def test_on_pipeline_event_tts_start_clears_not_recognized() -> None:
+    """A spoken answer resets the not-recognized retry."""
     sat = _make_sat()
     sat._not_recognized = True
-    sat.set_responding = MagicMock()
     sat.on_pipeline_event(_make_pipeline_event(PipelineEventType.TTS_START))
-    sat.set_responding.assert_called()
     assert sat._not_recognized is False
 
 
@@ -220,26 +208,17 @@ def test_on_pipeline_event_error_no_text_recognized_second_time() -> None:
     sat.hass.async_create_task.assert_called()
 
 
-def test_on_pipeline_event_generic_error_sets_idle() -> None:
-    """Any other ERROR (non-text-recognized) flips the entity to IDLE."""
-
+@pytest.mark.parametrize("data", [{"code": "other-error"}, None])
+def test_on_pipeline_event_other_error_leaves_state_to_base(
+    data: dict | None,
+) -> None:
+    """Other errors reset the retry; the base class handles the state."""
     sat = _make_sat()
     sat._not_recognized = True
-    sat.set_idle = MagicMock()
-    sat.on_pipeline_event(
-        _make_pipeline_event(PipelineEventType.ERROR, {"code": "other-error"})
-    )
-    sat.set_idle.assert_called()
+    sat._set_state = MagicMock()
+    sat.on_pipeline_event(_make_pipeline_event(PipelineEventType.ERROR, data))
     assert sat._not_recognized is False
-
-
-def test_on_pipeline_event_error_without_data_sets_idle() -> None:
-    """An ERROR without a data payload falls into the generic ``set_idle`` branch."""
-
-    sat = _make_sat()
-    sat.set_idle = MagicMock()
-    sat.on_pipeline_event(_make_pipeline_event(PipelineEventType.ERROR, None))
-    sat.set_idle.assert_called()
+    sat._set_state.assert_not_called()
 
 
 # ---------- async_setup_entry ----------

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
 from habitron_client import SmartController
 
@@ -14,6 +15,8 @@ from homeassistant.components.assist_satellite import (
     AssistSatelliteWakeWord,
 )
 from homeassistant.components.assist_satellite.entity import AssistSatelliteState  # pylint: disable=home-assistant-component-root-import
+from homeassistant.components.stt import AudioChannels, AudioFormats, AudioSampleRates
+from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -25,7 +28,13 @@ from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .ws_provider import HabitronWebRTCProvider
 from .ws_provider.entity import HbtnPanelEntity
 
+if TYPE_CHECKING:
+    from .ws_provider.voice_pipeline import PanelRun
+
 PARALLEL_UPDATES = 1
+# Upper bounds for the panel to report the end of a playback.
+PREANNOUNCE_TIMEOUT = 10
+ANNOUNCEMENT_TIMEOUT = 60
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,6 +72,15 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
 
     _attr_has_entity_name = True
     _attr_translation_key = "voice"
+    _attr_tts_options = {
+        TextToSpeechCommonOption.PREFERRED_FORMAT: AudioFormats.WAV.value,
+        TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: (
+            AudioSampleRates.SAMPLERATE_16000.value
+        ),
+        TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: (
+            AudioChannels.CHANNEL_MONO.value
+        ),
+    }
 
     def __init__(
         self,
@@ -81,6 +99,8 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         )
         self._not_recognized = False
         self.recognition_disabled = False
+        self.panel_run: PanelRun | None = None
+        self._playback_done: asyncio.Event | None = None
 
     @property
     def stream_name(self) -> str:
@@ -108,38 +128,47 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         )
 
     @callback
-    def set_listening(self) -> None:
-        """Set the state to listening."""
-        _LOGGER.debug("HbtnAssistSat: set_listening called for %s", self._stream_name)
-        self._set_state(AssistSatelliteState.LISTENING)
-
-    @callback
-    def set_processing(self) -> None:
-        """Set the state to processing."""
-        _LOGGER.debug("HbtnAssistSat: set_processing called for %s", self._stream_name)
-        self._set_state(AssistSatelliteState.PROCESSING)
-
-    @callback
-    def set_responding(self) -> None:
-        """Set the state to responding."""
-        _LOGGER.debug("HbtnAssistSat: set_responding called for %s", self._stream_name)
-        self._set_state(AssistSatelliteState.RESPONDING)
-
-    @callback
     def set_idle(self) -> None:
         """Set the state to idle."""
-        _LOGGER.debug("HbtnAssistSat: set_idle called for %s", self._stream_name)
         self._set_state(AssistSatelliteState.IDLE)
+
+    async def async_stop_run(self) -> None:
+        """Cancel the running pipeline and return to idle."""
+        await self._cancel_running_pipeline()
+        self.set_idle()
+
+    @callback
+    def playback_finished(self) -> None:
+        """Handle the panel reporting the end of a playback."""
+        if self._playback_done is not None:
+            self._playback_done.set()
+        elif self.state == AssistSatelliteState.RESPONDING:
+            self.tts_response_finished()
+
+    async def _async_play(self, url: str, timeout: float) -> None:
+        """Play a URL on the panel and wait until it has finished."""
+        done = self._playback_done = asyncio.Event()
+        try:
+            await self._provider.async_send_json_message(
+                self._stream_name,
+                {"type": "habitron/voice_play_announcement", "payload": {"url": url}},
+            )
+            await asyncio.wait_for(done.wait(), timeout)
+        except TimeoutError:
+            _LOGGER.warning(
+                "Panel %s did not report the end of the playback", self._stream_name
+            )
+        finally:
+            if self._playback_done is done:
+                self._playback_done = None
 
     async def async_start_conversation(
         self, start_announcement: AssistSatelliteAnnouncement
     ) -> None:
-        """Handle start conversation action."""
-        _LOGGER.debug(
-            "Sending start streaming command to client: %s", self._stream_name
-        )
-        if start_announcement:
+        """Play the announcement, then let the panel listen for the reply."""
+        if start_announcement.media_id:
             await self.async_announce(start_announcement)
+        # The panel answers with voice_pipeline_start, continuing this conversation.
         await self._provider.async_send_json_message(
             self._stream_name,
             {
@@ -149,33 +178,20 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         )
 
     async def async_announce(self, announcement: AssistSatelliteAnnouncement) -> None:
-        """Sends an announcement to the device.."""
-        _LOGGER.debug("Sending media URL to Flutter client: %s", announcement.media_id)
+        """Play the announcement on the panel and wait until it has finished."""
         media_player = self._provider.media_players.get(self._stream_name)
         if media_player is None:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="panel_player_missing"
             )
         if announcement.preannounce_media_id:
-            media_url = await media_player.process_media_id(
-                announcement.preannounce_media_id
+            await self._async_play(
+                await media_player.process_media_id(announcement.preannounce_media_id),
+                PREANNOUNCE_TIMEOUT,
             )
-            await self._provider.async_send_json_message(
-                self._stream_name,
-                {
-                    "type": "habitron/voice_play_announcement",
-                    "payload": {"url": media_url},
-                },
-            )
-            await asyncio.sleep(0.2)
-
-        media_url = await media_player.process_media_id(announcement.media_id)
-        await self._provider.async_send_json_message(
-            self._stream_name,
-            {
-                "type": "habitron/voice_play_announcement",
-                "payload": {"url": media_url},
-            },
+        await self._async_play(
+            await media_player.process_media_id(announcement.media_id),
+            ANNOUNCEMENT_TIMEOUT,
         )
 
     # The following methods are required by the base class but can be minimal
@@ -199,7 +215,6 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         await self.async_internal_announce(
             message="Das habe ich nicht verstanden.", preannounce=False
         )
-        self.set_idle()
 
     async def not_recognized_retry(self) -> None:
         """Handle 'not recognized' retry scenario."""
@@ -216,36 +231,23 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
             },
         )
 
+    @callback
     def on_pipeline_event(self, event: PipelineEvent) -> None:
-        """Handle custom actions based on pipeline events."""
-        # Standard state changes done by _internal_on_pipeline_event of base class
-        _LOGGER.debug("HbtnAssistSat: on_pipeline_event received: %s", event.type)
-
-        if event.type == PipelineEventType.INTENT_START:
-            self.set_processing()
-        elif event.type == PipelineEventType.TTS_START:
-            self.set_responding()
+        """Stream TTS to the panel and retry when nothing was understood."""
+        if self.panel_run is not None:
+            self.panel_run.on_event(event)
+        if event.type == PipelineEventType.TTS_START:
             self._not_recognized = False
-        if event.type == PipelineEventType.RUN_END:
-            _LOGGER.debug(
-                "HbtnAssistSat: Pipeline run ended. Notifying client %s to finish",
-                self._stream_name,
-            )
         elif event.type == PipelineEventType.ERROR:
             _LOGGER.error("HbtnAssistSat: Pipeline error occurred: %s", event.data)
             if event.data and event.data.get("code") == "stt-no-text-recognized":
-                if self._not_recognized:
-                    self._not_recognized = not self._not_recognized
-                    _LOGGER.info(
-                        "No text recognized error, triggering TTS announcement"
-                    )
-                    self.hass.async_create_task(self.respond_no_text_recognized())
-                else:
-                    self._not_recognized = not self._not_recognized
-                    _LOGGER.info(
-                        "No text recognized error, triggering TTS announcement and retry"
-                    )
-                    self.hass.async_create_task(self.not_recognized_retry())
+                # First miss asks again, the second one gives up.
+                retry = not self._not_recognized
+                self._not_recognized = retry
+                self.hass.async_create_task(
+                    self.not_recognized_retry()
+                    if retry
+                    else self.respond_no_text_recognized()
+                )
             else:
-                self.set_idle()
                 self._not_recognized = False

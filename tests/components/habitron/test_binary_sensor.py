@@ -20,6 +20,7 @@ from custom_components.habitron.binary_sensor import (
     async_setup_entry,
 )
 from custom_components.habitron.const import DOMAIN
+from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er
@@ -322,11 +323,11 @@ async def test_listening_sensor_follows_satellite(
     assert hass.states.get(entity_id).state == STATE_OFF
     satellite = entry.runtime_data.ws_provider.assist_satellites[touch.stream_name]
 
-    satellite.set_listening()
+    satellite._internal_on_pipeline_event(PipelineEvent(PipelineEventType.STT_START))
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == STATE_ON
 
-    satellite.set_processing()
+    satellite._internal_on_pipeline_event(PipelineEvent(PipelineEventType.INTENT_START))
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == STATE_OFF
 
