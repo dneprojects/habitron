@@ -3,6 +3,10 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b4
+- Beta. Fixed: setup failed with "incomplete module inventory" when a Smart Hub up to 3.6.8 reported exactly 23 or 46 modules. Needs habitron_client 2.7.2.
+- Fixed: the status poll no longer overwrites the press code of a pulse input.
+
 ## v3.4.9b3
 - Beta. Needs Home Assistant 2026.12.
 - Changed: event type `long_press` is now `long_press_start`, for the new button triggers; automations on the event type need the new name.

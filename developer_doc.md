@@ -4,6 +4,16 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b4
+
+### habitron_client 2.7.2
+- Compact module status: the block stride now follows the length bytes. Hubs up to
+  3.6.8 announce 92 bytes for 108-byte blocks, so a dump of 23 or 46 modules
+  (23 x 108 = 27 x 92) was read as legacy blocks and the build raised
+  "incomplete module inventory". Fixed on the hub side in SmartHub 3.6.9.
+- Carries the 2.7.1 fixes: pulse inputs keep their press code, `SeaClient.messages()`
+  raises `SeaError` on a handshake timeout.
+
 ## v3.4.9b3
 
 ### Core review port
