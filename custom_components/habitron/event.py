@@ -42,10 +42,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     hbtn_rt = coordinator.router
 
-    area_reg = ar.async_get(hass)
-    area_ids = {
-        area.nmbr: area_reg.async_get_or_create(area.name).id for area in hbtn_rt.areas
-    }
+    area_names = {area.nmbr: area.name for area in hbtn_rt.areas}
     # Snapshot before adding so a pulse-switch event's deviating area is stamped
     # only at first creation and a reload never overwrites a later user choice.
     known_unique_ids = {
@@ -63,9 +60,13 @@ async def async_setup_entry(
                     mod_input, hbt_module, coordinator, len(new_devices)
                 )
                 if pressed.unique_id not in known_unique_ids:
-                    pressed.set_initial_area(
-                        deviating_area_id(mod_input.area, hbt_module.area, area_ids)
-                    )
+                    # Resolved only here, so a deleted area is not recreated on reload.
+                    if area_name := deviating_area_id(
+                        mod_input.area, hbt_module.area, area_names
+                    ):
+                        pressed.set_initial_area(
+                            ar.async_get(hass).async_get_or_create(area_name).id
+                        )
                 new_devices.append(pressed)
         if hbt_module.mod_type == "Fanekey":
             new_devices.append(

@@ -25,6 +25,7 @@ from .sea import SeaConfigEntry, async_setup_sea_entry, async_unload_sea_entry
 from .services import async_setup_services
 from .system_health import system_health_info  # noqa: F401
 from .ws_provider import HabitronWebRTCProvider
+from .ws_provider.binding import async_remove_bindings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,8 +132,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
     await coordinator.async_config_entry_first_refresh()
     async_clear_refused(hass, entry)
 
-    provider = HabitronWebRTCProvider(hass, coordinator.router)
+    provider = HabitronWebRTCProvider(hass, coordinator.router, entry.entry_id)
     entry.async_on_unload(provider.async_close)
+    await provider.async_load_bindings()
     coordinator.ws_provider = provider
     provider.async_register_websocket_handlers()
 
@@ -193,6 +195,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: HabitronConfigEntry) ->
     """Clean up after a deleted entry."""
     async_remove_issues(hass, entry)
     async_remove_module_issues(hass, entry.entry_id)
+    await async_remove_bindings(hass, entry.entry_id)
 
 
 async def update_listener(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:

@@ -64,11 +64,13 @@
       "init": {
         "data": {
           "host": "Host name or IP of SmartHub",
-          "websock_token": "Token for websocket authentication"
+          "websock_token": "Token for websocket authentication",
+        "panel_user": "Panel user"
         },
         "data_description": {
           "host": "[%key:component::habitron::config::step::user::data_description::host%]",
-          "websock_token": "[%key:component::habitron::config::step::user::data_description::websock_token%]"
+          "websock_token": "[%key:component::habitron::config::step::user::data_description::websock_token%]",
+        "panel_user": "Home Assistant user the SC Touch panels log in with. If empty, each panel is bound to the user that first connects it."
         },
         "title": "Setup communication"
       }
@@ -692,6 +694,9 @@
     "webrtc_snapshot_timeout": {
       "message": "Snapshot request timed out."
     },
+    "panel_user_not_allowed": {
+      "message": "Panel {panel} is bound to another Home Assistant user."
+    },
     "webrtc_snapshot_failed": {
       "message": "The panel could not deliver a snapshot."
     },
@@ -738,6 +743,20 @@
     }
   },
   "issues": {
+    "panel_user_changed": {
+      "title": "Panel {panel}: new user {user}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Allow {user} for panel {panel}?",
+            "description": "User {user} tried to connect panel {panel}, which is bound to {bound}. The panel is refused until you allow it.\n\nSubmit to bind the panel to {user}. To use one account for all panels instead, set the panel user in the hub options."
+          }
+        },
+        "abort": {
+          "hub_not_loaded": "The SmartHub of this panel is not loaded. Try again once it is running."
+        }
+      }
+    },
     "router_system_error": {
       "title": "Router system error on {name}",
       "description": "The router on {name} reported a system error, so its modules cannot be reached.\n\n1. Check that the router is powered and that its status LED is not signalling a fault.\n2. Check that the bus cabling to the modules is connected and undamaged.\n\nThe issue disappears on its own within a few minutes of the router reporting a healthy state again. If it does not, restart the router."

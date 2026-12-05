@@ -10,12 +10,18 @@ import probatio
 
 from homeassistant.const import ATTR_DEVICE_ID
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import (
+    HomeAssistantError,
+    ServiceValidationError,
+    Unauthorized,
+    UnknownUser,
+)
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.service import (
     async_extract_config_entry_ids,
     async_register_admin_service,
 )
+from homeassistant.util.hass_dict import HassKey
 
 from .const import (
     DOMAIN,
@@ -27,6 +33,7 @@ from .const import (
     EVNT_TYPE,
     FILE_MOD_NMBR,
     HUB_UID,
+    KEY_TOKEN,
     MOD_NMBR,
     RESTART_ALL,
     RESTART_KEY_NMBR,
@@ -167,6 +174,42 @@ async def _async_restart_router(call: ServiceCall) -> None:
         await hub.client.module_restart(0)
 
 
+# Hub token -> id of its refresh token, so each token is decoded once.
+_TOKEN_REFRESH_IDS: HassKey[dict[str, str]] = HassKey(f"{DOMAIN}_token_refresh_ids")
+
+
+@callback
+def _token_owner_ids(hass: HomeAssistant) -> set[str]:
+    """Return the users owning the websocket tokens of the loaded hubs."""
+    cache = hass.data.setdefault(_TOKEN_REFRESH_IDS, {})
+    owners: set[str] = set()
+    for entry in hub_entries(hass):
+        if not (token := entry.data.get(KEY_TOKEN)):
+            continue
+        refresh_token = None
+        if refresh_id := cache.get(token):
+            refresh_token = hass.auth.async_get_refresh_token(refresh_id)
+        if refresh_token is None:
+            refresh_token = hass.auth.async_validate_access_token(token)
+        if refresh_token is None:
+            cache.pop(token, None)
+            continue
+        cache[token] = refresh_token.id
+        owners.add(refresh_token.user.id)
+    return owners
+
+
+async def _async_update_entity_checked(call: ServiceCall) -> None:
+    """Run update_entity for an admin or the user owning a hub's token."""
+    if user_id := call.context.user_id:
+        user = await call.hass.auth.async_get_user(user_id)
+        if user is None:
+            raise UnknownUser(context=call.context, user_id=user_id)
+        if not user.is_admin and user_id not in _token_owner_ids(call.hass):
+            raise Unauthorized(context=call.context, user_id=user_id)
+    await _async_update_entity(call)
+
+
 async def _async_update_entity(call: ServiceCall) -> None:
     """Forward an entity-state update event to the matching hub."""
     hub_id: str = call.data[HUB_UID]
@@ -270,7 +313,6 @@ _SERVICE_REGISTRY: tuple[tuple[str, _ServiceHandler, probatio.Schema], ...] = (
     (SERVICE_HUB_REBOOT, _async_reboot_hub, _HUB_TARGET_SCHEMA),
     (SERVICE_MOD_RESTART, _async_restart_module, _MOD_RESTART_SCHEMA),
     (SERVICE_RTR_RESTART, _async_restart_router, _HUB_TARGET_SCHEMA),
-    (SERVICE_UPDATE_ENTITY, _async_update_entity, _UPDATE_ENTITY_SCHEMA),
     (
         SERVICE_SC_SYSTEM_COMMAND,
         _async_sc_system_command,
@@ -284,3 +326,10 @@ def async_setup_services(hass: HomeAssistant) -> None:
     """Register the Habitron actions; they act on the bus, so admins only."""
     for name, handler, schema in _SERVICE_REGISTRY:
         async_register_admin_service(hass, DOMAIN, name, handler, schema=schema)
+    # The hub posts its bus events with its own token, which need not be an admin's.
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_UPDATE_ENTITY,
+        _async_update_entity_checked,
+        schema=_UPDATE_ENTITY_SCHEMA,
+    )

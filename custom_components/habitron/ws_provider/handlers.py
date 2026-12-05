@@ -59,6 +59,9 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         """Return the provider and stream a connection registered, or reject it."""
         for provider in loaded_providers(hass):
             if stream_name := provider.stream_of(connection):
+                if not provider.bindings.allows(stream_name, connection.user):
+                    _send_not_allowed(connection, msg["id"], stream_name)
+                    return None
                 return provider, stream_name
 
         _LOGGER.warning(
@@ -71,6 +74,19 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             msg["id"], "unregistered", "Client not registered. Please reconnect"
         )
         return None
+
+    def _send_not_allowed(
+        connection: ActiveConnection, msg_id: int, panel: str
+    ) -> None:
+        """Refuse a user the panel is not bound to."""
+        connection.send_error(
+            msg_id,
+            "panel_user_not_allowed",
+            f"Panel {panel} is bound to another Home Assistant user",
+            translation_key="panel_user_not_allowed",
+            translation_domain=DOMAIN,
+            translation_placeholders={"panel": panel},
+        )
 
     @callback
     def _async_on_ws_disconnect(
@@ -370,6 +386,21 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         provider = next(
             (p for p in providers if p.module_by_stream(stream_name)), providers[0]
         )
+        module = provider.module_by_stream(stream_name)
+        panel = module.name if module else stream_name
+        if not provider.bindings.allows(stream_name, connection.user):
+            _LOGGER.warning(
+                "Panel '%s' refused for user %s, it is bound to another user",
+                stream_name,
+                connection.user.name,
+            )
+            if provider.bindings.panel_user() is None:
+                await provider.bindings.async_report_refused(
+                    stream_name, panel, connection.user
+                )
+            _send_not_allowed(connection, msg["id"], panel)
+            return
+        await provider.bindings.async_bind(stream_name, connection.user.id)
         # A client that re-registers under another hub must not linger in
         # the one it came from.
         for other in providers:
@@ -378,7 +409,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 and other.active_ws_connections.get(stream_name) is connection
             ):
                 other.async_set_connection(stream_name, None)
-        module = provider.module_by_stream(stream_name)
         if module and client_version != "unknown":
             # Only a version the client actually names is worth keeping: a
             # re-registration that omits it must not wipe what an earlier one

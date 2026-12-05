@@ -24,12 +24,19 @@ from homeassistant.components import network
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_TOKEN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 
 from .const import (
     CONF_DEFAULT_HOST,
     CONF_ENTRY_TYPE,
+    CONF_PANEL_USER,
     DOMAIN,
     ENTRY_TYPE_SEA,
     KEY_PAIRING,
@@ -663,13 +670,21 @@ class MyOptionsFlowHandler(config_entries.OptionsFlow):
                 elif not _is_same_hub(self.hass, self.config_entry, unique_id):
                     return self.async_abort(reason="unique_id_mismatch")
                 else:
-                    # The host lives in the entry data; the pairing stays. The
-                    # update listener reloads; unchanged options add no second one.
+                    # Host and token live in the entry data; the pairing stays.
+                    # One update, so the update listener reloads only once.
+                    options = {
+                        k: v
+                        for k, v in self.config_entry.options.items()
+                        if k != CONF_PANEL_USER
+                    }
+                    if panel_user := user_input.pop(CONF_PANEL_USER, None):
+                        options[CONF_PANEL_USER] = panel_user
                     self.hass.config_entries.async_update_entry(
                         self.config_entry,
                         data={**self.config_entry.data, **user_input},
+                        options=options,
                     )
-                    return self.async_create_entry(data=dict(self.config_entry.options))
+                    return self.async_create_entry(data=options)
 
         current_config = self.config_entry.data
 
@@ -683,6 +698,23 @@ class MyOptionsFlowHandler(config_entries.OptionsFlow):
                     probatio.Optional(
                         KEY_TOKEN, default=current_config.get(KEY_TOKEN, "")
                     ): str,
+                    probatio.Optional(
+                        CONF_PANEL_USER,
+                        description={
+                            "suggested_value": self.config_entry.options.get(
+                                CONF_PANEL_USER
+                            )
+                        },
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                SelectOptionDict(value=user.id, label=user.name or "")
+                                for user in await self.hass.auth.async_get_users()
+                                if not user.system_generated and user.is_active
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                 }
             ),
             errors=errors,

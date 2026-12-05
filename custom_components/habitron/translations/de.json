@@ -64,11 +64,13 @@
       "init": {
         "data": {
           "host": "Host-Name oder IP des SmartHub",
-          "websock_token": "Token zur Websocket-Authentifizierung"
+          "websock_token": "Token zur Websocket-Authentifizierung",
+        "panel_user": "Panel-Benutzer"
         },
         "data_description": {
           "host": "[%key:component::habitron::config::step::user::data_description::host%]",
-          "websock_token": "[%key:component::habitron::config::step::user::data_description::websock_token%]"
+          "websock_token": "[%key:component::habitron::config::step::user::data_description::websock_token%]",
+        "panel_user": "Home-Assistant-Benutzer, mit dem sich die SC-Touch-Panels anmelden. Leer: Jedes Panel wird an den Benutzer gebunden, der es zuerst verbindet."
         },
         "title": "Einstellungen zur Kommunikation"
       }
@@ -695,6 +697,9 @@
     "webrtc_snapshot_timeout": {
       "message": "Zeitüberschreitung bei der Snapshot-Anfrage."
     },
+    "panel_user_not_allowed": {
+      "message": "Panel {panel} ist an einen anderen Home-Assistant-Benutzer gebunden."
+    },
     "webrtc_snapshot_failed": {
       "message": "Das Panel konnte kein Standbild liefern."
     },
@@ -741,6 +746,20 @@
     }
   },
   "issues": {
+    "panel_user_changed": {
+      "title": "Panel {panel}: neuer Benutzer {user}",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "{user} für Panel {panel} zulassen?",
+            "description": "Benutzer {user} wollte Panel {panel} verbinden, das an {bound} gebunden ist. Das Panel wird abgewiesen, bis Sie es zulassen.\n\nAbsenden bindet das Panel an {user}. Soll ein Konto für alle Panels gelten, tragen Sie den Panel-Benutzer in den Hub-Optionen ein."
+          }
+        },
+        "abort": {
+          "hub_not_loaded": "Der SmartHub dieses Panels ist nicht geladen. Versuchen Sie es erneut, sobald er läuft."
+        }
+      }
+    },
     "router_system_error": {
       "title": "Router-Systemfehler auf {name}",
       "description": "Der Router auf {name} meldet einen Systemfehler, seine Module sind daher nicht erreichbar.\n\n1. Prüfen Sie, ob der Router mit Strom versorgt ist und seine Status-LED keinen Fehler anzeigt.\n2. Prüfen Sie, ob die Busverkabelung zu den Modulen angeschlossen und unbeschädigt ist.\n\nDie Meldung verschwindet von selbst wenige Minuten, nachdem der Router wieder einen fehlerfreien Zustand meldet. Andernfalls starten Sie den Router neu."

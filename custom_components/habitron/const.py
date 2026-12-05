@@ -94,3 +94,5 @@ EKEY_FINGER_EVENT_TYPES: Final = {
 }
 # Dispatcher signal carrying whether a panel's assist satellite listens.
 SIGNAL_SATELLITE_LISTENING: Final = "habitron_satellite_listening_{}"
+# Options key: id of the HA user every SC Touch panel logs in as.
+CONF_PANEL_USER: Final = "panel_user"

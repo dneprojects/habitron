@@ -46,10 +46,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     hbtn_rt = coordinator.router
 
-    area_reg = ar.async_get(hass)
-    area_ids = {
-        area.nmbr: area_reg.async_get_or_create(area.name).id for area in hbtn_rt.areas
-    }
+    area_names = {area.nmbr: area.name for area in hbtn_rt.areas}
     # Stamp a deviating area only on first creation, so user moves survive reloads.
     known_unique_ids = {
         registered.unique_id
@@ -66,9 +63,13 @@ async def async_setup_entry(
                     mod_input, hbt_module, coordinator, len(new_devices)
                 )
                 if switch.unique_id not in known_unique_ids:
-                    switch.set_initial_area(
-                        deviating_area_id(mod_input.area, hbt_module.area, area_ids)
-                    )
+                    # Resolved only here, so a deleted area is not recreated on reload.
+                    if area_name := deviating_area_id(
+                        mod_input.area, hbt_module.area, area_names
+                    ):
+                        switch.set_initial_area(
+                            ar.async_get(hass).async_get_or_create(area_name).id
+                        )
                 new_devices.append(switch)
         for mod_sensor in hbt_module.sensors:
             if mod_sensor.name == "Movement":

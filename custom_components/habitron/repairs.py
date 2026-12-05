@@ -37,6 +37,7 @@ from homeassistant.helpers import issue_registry as ir
 
 from .const import DOMAIN
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
+from .ws_provider.binding import PANEL_ISSUE_PREFIX, PanelUserRepairFlow
 
 # Communication-timeout bit (F1): the module cannot be reached on the bus.
 _FAULT_COMM_TIMEOUT = 0x01
@@ -242,5 +243,7 @@ async def async_create_fix_flow(
     issue_id: str,
     data: dict[str, str] | None,
 ) -> RepairsFlow:
-    """Create the repair flow for a ``module_fault`` issue."""
+    """Create the repair flow for an issue."""
+    if issue_id.startswith(PANEL_ISSUE_PREFIX):
+        return PanelUserRepairFlow(issue_id, data)
     return ModuleFaultRepairFlow(issue_id, data)

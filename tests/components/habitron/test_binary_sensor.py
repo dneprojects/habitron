@@ -1,11 +1,14 @@
 """Tests for the Habitron binary_sensor platform (habitron_client v2 model)."""
 
 from collections.abc import Awaitable, Callable
+from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from habitron_client import Area, Flag, Input, Module, Router, Sensor, SmartController
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.habitron import binary_sensor, event
 from custom_components.habitron.binary_sensor import (
     HbtnState,
     InputSwitch,
@@ -19,7 +22,7 @@ from custom_components.habitron.binary_sensor import (
 from custom_components.habitron.const import DOMAIN
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 
 from .conftest import class_attr
 
@@ -326,3 +329,37 @@ async def test_listening_sensor_follows_satellite(
     satellite.set_processing()
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).state == STATE_OFF
+
+
+@pytest.mark.parametrize(
+    ("platform", "input_type", "unique_id"),
+    [
+        pytest.param(binary_sensor, 2, "MOD-1_input_0", id="switch"),
+        pytest.param(event, 1, "MOD-1_event_0", id="pulse"),
+    ],
+)
+async def test_deleted_area_is_not_recreated(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+    platform: ModuleType,
+    input_type: int,
+    unique_id: str,
+) -> None:
+    """An area the user deleted stays deleted when the platform sets up again."""
+    module = _module()
+    module.inputs = [Input(name="Window", nmbr=0, type=input_type, value=0, area=5)]
+    router = Router(uid="rt_1")
+    router.modules = [module]
+    router.areas = [Area(nmbr=5, name="Living Room")]
+    entry, _client = await real_setup(router)
+    area_reg = ar.async_get(hass)
+    assert area_reg.async_get_area("living_room") is not None
+
+    area_reg.async_delete("living_room")
+    await platform.async_setup_entry(hass, entry, lambda entities: None)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
+
+    assert area_reg.async_get_area("living_room") is None
+    entity_id = er.async_get(hass).async_get_entity_id(
+        platform.__name__.rsplit(".", 1)[-1], DOMAIN, unique_id
+    )
+    assert entity_id is not None

@@ -34,6 +34,7 @@ from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
 from ..const import DOMAIN
+from .binding import PanelBindings
 
 if TYPE_CHECKING:
     from ..assist_satellite import HbtnAssistSat
@@ -65,10 +66,13 @@ def _filter_ipv6_candidates(sdp: str) -> str:
 class HabitronWebRTCProvider(CameraWebRTCProvider):
     """WebRTC and Voice provider that forwards commands to connected Flutter clients."""
 
-    def __init__(self, hass: HomeAssistant, hbtn_rt: Router) -> None:
+    def __init__(
+        self, hass: HomeAssistant, hbtn_rt: Router, entry_id: str | None = None
+    ) -> None:
         """Initialize the provider."""
         self.hass = hass
         self.rtr = hbtn_rt
+        self.bindings = PanelBindings(hass, entry_id)
 
         # State is managed within the class instance.
         self.active_ws_connections: dict[str, ActiveConnection] = {}
@@ -87,6 +91,17 @@ class HabitronWebRTCProvider(CameraWebRTCProvider):
             async_register_webrtc_provider(self.hass, self)
         )
         hass.data.setdefault(DATA_PROVIDERS, []).append(self)
+
+    async def async_load_bindings(self) -> None:
+        """Load the panel user bindings of this hub's panels."""
+        await self.bindings.async_load(
+            {
+                f"{slugify(module.name)}_{module.addr}"
+                for module in self.rtr.modules
+                if isinstance(module, SmartController)
+                and module.mod_type == "Smart Controller Touch"
+            }
+        )
 
     def module_by_stream(self, stream_name: str) -> SmartController | None:
         """Return the Smart Controller Touch module for a WebRTC stream name."""
