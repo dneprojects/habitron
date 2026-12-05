@@ -532,7 +532,7 @@
       "fields": {
         "mod_nmbr": {
           "name": "Module number",
-          "description": "Habitron's module address. Defaults to 0xFF for all modules."
+          "description": "Module address 1–64. Leave empty to restart all modules."
         },
         "device_id": {
           "name": "Device",
@@ -612,6 +612,14 @@
           "name": "Event arg 5",
           "description": "Fifth event argument (optional)."
         }
+      }
+    }
+  },
+  "selector": {
+    "sc_system_command": {
+      "options": {
+        "restart": "Soft restart (reconnect)",
+        "factory_reset": "Factory reset (clear data)"
       }
     }
   },
@@ -734,13 +742,22 @@
               "ignore": "Ignore this notification"
             }
           },
+          "confirm_power_cycle_alone": {
+            "title": "Power-cycle channel {channel}?",
+            "description": "Module \"{module}\" reports a communication timeout (F1) and can no longer be reached on the bus — a module restart command would not arrive. The only remaining remote action is a power cycle of router channel {channel}.\n\nNo other module is known on this channel; a coupled channel pair is reset as well. Choose \"Power-cycle the channel\" to power it down and back on, or \"Ignore\" to hide this notification.",
+            "menu_options": {
+              "power_cycle": "Power-cycle the channel",
+              "ignore": "Ignore this notification"
+            }
+          },
           "room_controller_unreachable": {
             "title": "Room controller {module} is unreachable",
             "description": "Room controller \"{module}\" reports a communication timeout (F1) and can no longer be reached on the bus:\n\n{faults}\n\nIf the controller is otherwise working normally, this may be a transient bus glitch — if it persists, check the module's bus wiring and connector. Press Submit to ignore this notification; it will not reappear for this fault until you re-enable it from the repairs list."
           }
         },
         "abort": {
-          "module_unavailable": "The module is no longer available (the hub was unloaded or the module was removed). The notification will be cleared.",
+          "module_unavailable": "The module is not available: its hub is not loaded or the module was removed.",
+          "command_failed": "The command to the Smart Hub failed: {error}",
           "channel_unknown": "The module could not be mapped to a router channel, so a power cycle is not possible. Try a manual power reset at the SmartHub.",
           "ignored": "Notification ignored. You can re-enable it from the repairs list."
         }

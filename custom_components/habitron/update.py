@@ -1,6 +1,6 @@
 """Platform for update integration."""
 
-from asyncio import sleep
+from datetime import timedelta
 import hashlib
 import logging
 from pathlib import Path
@@ -9,10 +9,11 @@ from typing import Any
 from urllib.parse import quote
 
 from aiohttp import web
-from habitron_client import Module, Router
+from habitron_client import HabitronError, Module, Router
 from packaging.version import parse as parse_version
 
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.update import (
     UpdateDeviceClass,
     UpdateEntity,
@@ -39,6 +40,9 @@ _LOGGER = logging.getLogger(__name__)
 # URL prefix of the APK download route. The Touch panel app downloads the
 # APK from ``<prefix>/<module uid>/<filename>``.
 _FIRMWARE_URL_PREFIX = "/habitron-firmware"
+
+# How long the signed download URL handed to the panel stays valid.
+_DOWNLOAD_URL_VALIDITY = timedelta(hours=1)
 
 # Only APKs of the Touch app are served; no path separators, so a request can
 # never leave the firmware directory.
@@ -111,8 +115,7 @@ class HbtnFirmwareView(HomeAssistantView):
 
     url = _FIRMWARE_URL_PREFIX + "/{module_uid}/{filename}"
     name = "api:habitron:firmware"
-    # The panel downloads with a plain HTTP client, without a HA token.
-    requires_auth = False
+    # The panel downloads without a token header, by a signed URL.
 
     async def get(
         self, request: web.Request, module_uid: str, filename: str
@@ -126,7 +129,7 @@ class HbtnFirmwareView(HomeAssistantView):
             entity.resolve_apk_blocking, filename
         )
         if file_path is None:
-            _LOGGER.warning(
+            _LOGGER.debug(
                 "APK %s requested but not found in %s", filename, entity.firmware_dir
             )
             raise web.HTTPNotFound
@@ -152,10 +155,9 @@ class SCTouchAppUpdate(UpdateEntity):
         self._attr_unique_id = f"{self._module.uid}_app_update"
         self._attr_device_info = hbtn_device_info(module.uid)
 
-        # Initial version sync from module property
-        current_version = getattr(self._module, "client_version", "0.0.0")
+        current_version = getattr(self._module, "client_version", None)
         self._attr_installed_version = (
-            current_version if current_version != "unknown" else "0.0.0"
+            current_version if current_version != "unknown" else None
         )
         self._attr_latest_version = None
         self._latest_apk_filename: str | None = None
@@ -296,7 +298,9 @@ class SCTouchAppUpdate(UpdateEntity):
         for coordinator in coordinators:
             if coordinator.is_addon:
                 await coordinator.async_refresh_addon_slug()
-        dirs = self._firmware_dirs(coordinators)
+        dirs = await self._hass.async_add_executor_job(
+            self._firmware_dirs, coordinators
+        )
         _LOGGER.debug("Checking for updates in %s", dirs)
 
         latest_ver, latest_file, latest_dir = await self._hass.async_add_executor_job(
@@ -331,32 +335,34 @@ class SCTouchAppUpdate(UpdateEntity):
         """
         source_file = self.firmware_dir / filename
 
-        # Resolve a fully-qualified base URL (with scheme) for the client to
-        # download from. ``hass.config.internal_url`` is ``None`` unless the
-        # user explicitly set one, which would yield a scheme-less URL the
-        # Touch app rejects; ``get_url`` always returns an absolute URL.
+        # ``get_url`` always returns an absolute URL; the Touch app needs the scheme.
         try:
             base_url = get_url(self._hass)
         except NoURLAvailableError:
             _LOGGER.error("No Home Assistant URL available to serve firmware")
             return None, None
 
-        def _hash_job() -> tuple[str | None, str | None]:
+        def _hash_job() -> str | None:
+            sha256 = hashlib.sha256()
             try:
-                sha256 = hashlib.sha256()
                 with source_file.open("rb") as f:
                     for chunk in iter(lambda: f.read(65536), b""):
                         sha256.update(chunk)
-                url = (
-                    f"{base_url}{_FIRMWARE_URL_PREFIX}/"
-                    f"{quote(self._module.uid, safe='')}/{filename}"
-                )
-                return url, sha256.hexdigest()
-            except Exception:
-                _LOGGER.exception("Error hashing file %s", filename)
-                return None, None
+            except OSError as err:
+                _LOGGER.error("Cannot read %s: %s", source_file, err)
+                return None
+            return sha256.hexdigest()
 
-        return await self._hass.async_add_executor_job(_hash_job)
+        checksum = await self._hass.async_add_executor_job(_hash_job)
+        if checksum is None:
+            return None, None
+        path = async_sign_path(
+            self._hass,
+            f"{_FIRMWARE_URL_PREFIX}/{quote(self._module.uid, safe='')}/{filename}",
+            _DOWNLOAD_URL_VALIDITY,
+            use_content_user=True,
+        )
+        return f"{base_url}{path}", checksum
 
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any
@@ -459,26 +465,23 @@ class HbtnModuleUpdate(CoordinatorEntity[HbtnFirmwareCoordinator], UpdateEntity)
     async def async_install(
         self, version: str | None, backup: bool, **kwargs: Any
     ) -> None:
-        """Start firmware update."""
-        del backup, kwargs
+        """Flash the hub's firmware file; the hub answers when it is done."""
+        del version, backup, kwargs
+        # The router answers as address 0, like for a firmware read or a restart.
+        addr = 0 if isinstance(self._module, Router) else self._module.addr
         self.flash_in_progress = True
         self.async_write_ha_state()
-        await sleep(0.1)
         try:
-            if isinstance(self._module, Router):
-                # The router answers as address 0, like it does for a
-                # firmware read or a restart.
-                await self.coordinator.status.update_firmware(0)
-                self._module.version = version or ""
-            else:
-                await self.coordinator.status.update_firmware(self._module.addr)
-                self._module.sw_version = version or ""
+            await self.coordinator.status.update_firmware(addr)
+        except HabitronError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
         finally:
             self.flash_in_progress = False
-            if version:
-                self._attr_installed_version = version
-                self._attr_latest_version = version
-            self.async_write_ha_state()
+        await self.coordinator.async_read_target(self._module)
 
     async def async_added_to_hass(self) -> None:
         """Reflect any firmware version already polled by the coordinator."""

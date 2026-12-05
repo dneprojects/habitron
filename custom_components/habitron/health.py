@@ -27,10 +27,30 @@ from homeassistant.helpers import issue_registry as ir
 from .const import DOMAIN
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
+_ISSUE_PREFIX = "module_fault_"
+
 
 def _issue_id(module: Module) -> str:
     """Return the stable repairs issue id for a module's fault state."""
-    return f"module_fault_{module.uid}"
+    return f"{_ISSUE_PREFIX}{module.uid}"
+
+
+@callback
+def async_remove_module_issues(
+    hass: HomeAssistant, entry_id: str, keep: set[str] | None = None
+) -> None:
+    """Delete the fault issues of an entry, except those of the uids in ``keep``."""
+    registry = ir.async_get(hass)
+    stale = [
+        issue.issue_id
+        for issue in registry.issues.values()
+        if issue.domain == DOMAIN
+        and issue.issue_id.startswith(_ISSUE_PREFIX)
+        and (issue.data or {}).get("entry_id") == entry_id
+        and (issue.data or {}).get("module_uid") not in (keep or set())
+    ]
+    for issue_id in stale:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 def async_setup_module_health_issues(
@@ -43,6 +63,9 @@ def async_setup_module_health_issues(
     Registers one listener per module and an unloader so the subscriptions go
     away with the config entry.
     """
+    async_remove_module_issues(
+        hass, entry.entry_id, {module.uid for module in coordinator.router.modules}
+    )
     for module in coordinator.router.modules:
         remove = _async_track_module_health(hass, entry.entry_id, module)
         entry.async_on_unload(remove)
@@ -65,6 +88,7 @@ def _async_track_module_health(
             hass,
             DOMAIN,
             _issue_id(module),
+            config_entry_id=entry_id,
             is_fixable=True,
             severity=ir.IssueSeverity.ERROR,
             translation_key="module_fault",

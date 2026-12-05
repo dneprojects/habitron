@@ -9,15 +9,20 @@ from homeassistant.components import recorder
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.device_registry import DeviceEntry
+from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA, SEA_ID
-from .coordinator import HabitronConfigEntry, HbtnCoordinator, hub_entries
-from .health import async_setup_module_health_issues
+from .coordinator import HabitronConfigEntry, HbtnCoordinator
+from .health import async_remove_module_issues, async_setup_module_health_issues
 from .pairing import async_clear_refused, async_remove_issues
 from .sea import SeaConfigEntry, async_setup_sea_entry, async_unload_sea_entry
-from .services import async_remove_services, async_setup_services
+from .services import async_setup_services
 from .system_health import system_health_info  # noqa: F401
 from .ws_provider import HabitronWebRTCProvider
 
@@ -34,6 +39,8 @@ _LEGACY_UID_RE = re.compile(
 # ``None`` when it does not apply. Keeping them in a list means a later rename
 # is one rule plus its test, not another migration pass of its own.
 type UniqueIdRule = Callable[[er.RegistryEntry], str | None]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PLATFORMS: list[Platform] = [
     Platform.ASSIST_SATELLITE,
@@ -53,6 +60,12 @@ PLATFORMS: list[Platform] = [
     Platform.TEXT,
     Platform.UPDATE,
 ]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the Habitron actions."""
+    async_setup_services(hass)
+    return True
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
@@ -141,10 +154,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
     # Mirror per-module operate-mode faults (SYS_ERR) into repairs issues.
     async_setup_module_health_issues(hass, entry, coordinator)
 
-    # Services live on the domain, not on the entry. The helper is
-    # idempotent so subsequent entries are a no-op.
-    async_setup_services(hass)
-
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
 
@@ -179,17 +188,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: HabitronConfigEntry) ->
         return
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
 
-    # Services are registered globally on DOMAIN, not per entry. Only
-    # tear them down once the last loaded hub is gone, otherwise a
-    # remaining hub would lose its services. ``async_loaded_entries``
-    # excludes the entry currently being unloaded.
-    if not hub_entries(hass):
-        async_remove_services(hass)
-
 
 async def async_remove_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
     """Clean up after a deleted entry."""
     async_remove_issues(hass, entry)
+    async_remove_module_issues(hass, entry.entry_id)
 
 
 async def update_listener(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:

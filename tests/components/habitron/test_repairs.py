@@ -2,11 +2,16 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from habitron_client import Module, Router, SmartController
+from habitron_client import HabitronTimeoutError, Module, Router, SmartController
+import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron import repairs
+from custom_components.habitron.const import DOMAIN
 from custom_components.habitron.repairs import ModuleFaultRepairFlow, _channel_and_peers
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
 
 def _module(uid: str = "MOD-1", name: str = "Mod", addr: int = 5) -> Module:
@@ -138,13 +143,89 @@ async def test_cleared_fault_completes_flow(hass: HomeAssistant) -> None:
     assert result["type"] == "create_entry"
 
 
-async def test_missing_module_aborts(hass: HomeAssistant) -> None:
-    """An unresolvable module (hub unloaded / removed) aborts the flow."""
+def _issue(hass: HomeAssistant) -> None:
+    """Create the issue the stub flow belongs to."""
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "module_fault_MOD-1",
+        is_fixable=True,
+        severity=ir.IssueSeverity.ERROR,
+        translation_key="module_fault",
+        data={"entry_id": "e", "module_uid": "MOD-1"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry_state", "issue_kept"),
+    [
+        pytest.param(None, False, id="entry_deleted"),
+        pytest.param(ConfigEntryState.LOADED, False, id="module_removed"),
+        pytest.param(ConfigEntryState.NOT_LOADED, True, id="hub_unloaded"),
+    ],
+)
+async def test_unavailable_module_aborts(
+    hass: HomeAssistant, entry_state: ConfigEntryState | None, issue_kept: bool
+) -> None:
+    """An unresolvable module aborts; the issue stays only while the hub is unloaded."""
+    if entry_state is not None:
+        MockConfigEntry(domain=DOMAIN, entry_id="e", state=entry_state).add_to_hass(
+            hass
+        )
+    _issue(hass)
     flow = _flow(hass)
     with patch.object(repairs, "_resolve_module", return_value=None):
         result = await flow.async_step_init()
     assert result["type"] == "abort"
     assert result["reason"] == "module_unavailable"
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, "module_fault_MOD-1")
+    assert (issue is not None) is issue_kept
+
+
+@pytest.mark.parametrize(
+    ("step", "method"),
+    [
+        pytest.param("async_step_restart", "module_restart", id="restart"),
+        pytest.param("async_step_power_cycle", "power_cycle_channel", id="power_cycle"),
+    ],
+)
+async def test_failed_command_aborts(
+    hass: HomeAssistant, step: str, method: str
+) -> None:
+    """A bus command that fails aborts the flow with its cause."""
+    module = _module(addr=5)
+    router = Router(uid="R")
+    router.modules = [module]
+    router.chan_list = [[5], [], [], []]
+    coordinator = MagicMock()
+    coordinator.router = router
+    setattr(
+        coordinator.client,
+        method,
+        AsyncMock(side_effect=HabitronTimeoutError("no answer")),
+    )
+    flow = _flow(hass)
+    with patch.object(repairs, "_resolve_module", return_value=(coordinator, module)):
+        result = await getattr(flow, step)()
+    assert result["type"] == "abort"
+    assert result["reason"] == "command_failed"
+    assert result["description_placeholders"] == {"error": "no answer"}
+
+
+async def test_power_cycle_alone_on_its_channel(hass: HomeAssistant) -> None:
+    """Without peers the confirm step has no list of other modules."""
+    module = _module(addr=5)
+    module.health.value = 0x01
+    router = Router(uid="R")
+    router.modules = [module]
+    router.chan_list = [[5], [], [], []]
+    coordinator = MagicMock()
+    coordinator.router = router
+    flow = _flow(hass)
+    with patch.object(repairs, "_resolve_module", return_value=(coordinator, module)):
+        menu = await flow.async_step_init()
+    assert menu["step_id"] == "confirm_power_cycle_alone"
+    assert menu["description_placeholders"] == {"module": "Mod", "channel": "1"}
 
 
 async def test_power_cycle_unknown_channel_aborts(hass: HomeAssistant) -> None:
