@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from habitron_client import Finger, HbtnCommand, Input, Module, Router
+import pytest
 
 from custom_components.habitron.event import (
     EkeyUserEvent,
@@ -10,6 +11,7 @@ from custom_components.habitron.event import (
     InputPressed,
     async_setup_entry,
 )
+from homeassistant.components.event import EventDeviceClass
 from homeassistant.core import HomeAssistant
 
 
@@ -132,3 +134,31 @@ async def test_async_setup_entry_emits_events(hass: HomeAssistant) -> None:
     assert any(isinstance(e, InputPressed) for e in added)
     assert any(isinstance(e, FingerDetected) for e in added)
     assert any(isinstance(e, EkeyUserEvent) for e in added)
+
+
+@pytest.mark.parametrize(
+    ("code", "event_type"),
+    [(1, "single_press"), (2, "long_press_start"), (3, "long_press_end")],
+)
+def test_input_pressed_uses_the_button_trigger_types(
+    code: int, event_type: str
+) -> None:
+    """Press codes map onto the event types the core button triggers expect."""
+    inp = Input(name="Btn", nmbr=0, type=1, value=code)
+    entity = InputPressed(inp, _module(), 0)
+    entity._trigger_event = MagicMock()
+    entity.async_write_ha_state = MagicMock()
+
+    entity._handle_member_update()
+
+    assert entity.event_types == ["single_press", "long_press_start", "long_press_end"]
+    assert entity.device_class is EventDeviceClass.BUTTON
+    entity._trigger_event.assert_called_once_with(event_type)
+
+
+def test_fingerprint_events_are_no_buttons() -> None:
+    """Fingerprint events must not show up as targets of the button triggers."""
+    finger = Finger(name="Finger", nmbr=0)
+    module = _module()
+    assert FingerDetected(finger, module, 0).device_class is None
+    assert EkeyUserEvent(finger, module, 1, 1, "Anna").device_class is None

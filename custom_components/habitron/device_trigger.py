@@ -16,6 +16,9 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
 
+# Event types renamed for the core button triggers; stored automations keep them.
+_RENAMED_TYPES = {"long_press": "long_press_start"}
+
 # Use dynamic string validation instead of hardcoded types
 TRIGGER_SCHEMA = DEVICE_TRIGGER_BASE_SCHEMA.extend(
     {
@@ -67,7 +70,7 @@ async def async_attach_trigger(
     trigger_info: TriggerInfo,
 ) -> CALLBACK_TYPE:
     """Attach a trigger to the HA event bus."""
-    trigger_type = config["type"]
+    trigger_type = _RENAMED_TYPES.get(config["type"], config["type"])
     entity_id = config["entity_id"]
 
     # Use native state event listener to catch all fast changes

@@ -2,6 +2,7 @@
 
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron.const import DOMAIN
@@ -37,13 +38,13 @@ async def test_get_triggers_filters_inactive_and_finger(hass: HomeAssistant) -> 
         unique_id="test-event-1",
         device_id=device.id,
         capabilities={
-            "event_types": ["single_press", "long_press", "inactive", "finger"]
+            "event_types": ["single_press", "long_press_start", "inactive", "finger"]
         },
     )
 
     triggers = await async_get_triggers(hass, device.id)
     types = sorted(t["type"] for t in triggers)
-    assert types == ["long_press", "single_press"]
+    assert types == ["long_press_start", "single_press"]
 
 
 async def test_attach_trigger_fires_on_matching_state_change(
@@ -98,7 +99,7 @@ async def test_attach_trigger_ignores_non_matching_event(
         "domain": "habitron",
         "device_id": "dev-1",
         "entity_id": "event.test2",
-        "type": "long_press",
+        "type": "long_press_start",
     }
     trigger_info = {
         "domain": "habitron",
@@ -153,4 +154,34 @@ async def test_attach_trigger_ignores_entity_removal(
     hass.states.async_remove("event.test3")
     await hass.async_block_till_done()
     assert action.await_count == 0
+    unsub()
+
+
+@pytest.mark.parametrize("configured", ["long_press_start", "long_press"])
+async def test_attach_trigger_fires_for_a_long_press_start(
+    hass: HomeAssistant, configured: str
+) -> None:
+    """Automations stored with the old ``long_press`` type keep firing."""
+    action = AsyncMock()
+    config = {
+        "platform": "device",
+        "domain": "habitron",
+        "device_id": "dev-1",
+        "entity_id": "event.test3",
+        "type": configured,
+    }
+    trigger_info = {
+        "domain": "habitron",
+        "name": "device-trigger",
+        "home_assistant_start": False,
+        "variables": {},
+        "trigger_data": {"id": "trig-1", "idx": "0", "alias": None},
+    }
+    unsub = await async_attach_trigger(hass, config, action, trigger_info)
+
+    hass.states.async_set(
+        "event.test3", "now", attributes={"event_type": "long_press_start"}
+    )
+    await hass.async_block_till_done()
+    assert action.await_count == 1
     unsub()

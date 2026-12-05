@@ -473,7 +473,7 @@
             "state": {
               "inactive": "Inactive",
               "single_press": "short pressed",
-              "long_press": "long pressed",
+              "long_press_start": "Long press started",
               "long_press_end": "long press released",
               "left_pinky": "small finger left",
               "left_ring": "ring finger left",
@@ -755,7 +755,7 @@
   "device_automation": {
     "trigger_type": {
       "single_press": "{entity_name} short pressed",
-      "long_press": "{entity_name} long pressed",
+      "long_press_start": "{entity_name} long press started",
       "long_press_end": "{entity_name} long press released",
       "finger": "{entity_name} (General): Any finger",
       "left_pinky": "User {entity_name}: small finger left",

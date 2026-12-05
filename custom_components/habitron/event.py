@@ -19,7 +19,7 @@ from .coordinator import HabitronConfigEntry
 PARALLEL_UPDATES = 1
 
 # Input press codes carried on the member value by ``apply_event``.
-INP_EVENT_TYPES = ["inactive", "single_press", "long_press", "long_press_end"]
+INP_EVENT_TYPES = ["inactive", "single_press", "long_press_start", "long_press_end"]
 
 
 async def async_setup_entry(
@@ -110,7 +110,7 @@ class InputPressed(HbtnEvent):
 
     _attr_device_class = EventDeviceClass.BUTTON
     _attr_has_entity_name = True
-    _attr_event_types = ["single_press", "long_press", "long_press_end"]
+    _attr_event_types = ["single_press", "long_press_start", "long_press_end"]
 
     def __init__(self, event_if: Input, module: Module, idx: int) -> None:
         """Initialize the button-press event."""
@@ -134,7 +134,6 @@ class InputPressed(HbtnEvent):
 class FingerDetected(HbtnEvent):
     """A Fanekey finger-detected event (with user/finger attributes)."""
 
-    _attr_device_class = EventDeviceClass.BUTTON
     _attr_has_entity_name = True
     _attr_event_types = ["finger"]
 
@@ -162,7 +161,6 @@ class FingerDetected(HbtnEvent):
 class EkeyUserEvent(HbtnEvent):
     """A per-user Fanekey event firing a finger-specific event type."""
 
-    _attr_device_class = EventDeviceClass.BUTTON
     _attr_has_entity_name = True
 
     _FINGER_NAMES = {
