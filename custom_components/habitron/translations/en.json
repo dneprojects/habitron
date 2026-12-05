@@ -105,36 +105,65 @@
     },
     "button": {
       "module_reset": {
-        "name": "Module reset"
+        "name": "Reset"
       },
       "restart_fwd_table": {
-        "name": "Restart forwarding table"
+        "name": "Restart Forward Table"
       },
       "router_reset_all": {
         "name": "Reset all modules"
       },
       "hub_restart": {
-        "name": "Hub restart"
+        "name": "Restart Hub"
       },
       "hub_reboot": {
-        "name": "Hub reboot"
+        "name": "Reboot Hub"
       },
       "count_up": {
-        "name": "Count up"
+        "name": "Count up {nmbr}: {name}"
       },
       "count_down": {
-        "name": "Count down"
+        "name": "Count down {nmbr}: {name}"
       },
       "power_cycle": {
-        "name": "Power cycle"
+        "name": "Power cycle router channel {channel}"
       },
       "voice_input": {
-        "name": "Voice input"
+        "name": "Activate voice input"
+      },
+      "collective_command": {
+        "name": "Cmd {nmbr}: {name}"
+      },
+      "direct_command": {
+        "name": "DirectCmd {nmbr}: {name}"
+      },
+      "vis_command": {
+        "name": "VisCmd {high}/{low}: {name}"
+      }
+    },
+    "climate": {
+      "climate": {
+        "name": "Climate"
+      },
+      "climate_2": {
+        "name": "Climate 2"
       }
     },
     "light": {
       "dimmed_output": {
         "name": "Dimmed output"
+      },
+      "color_ambient": {
+        "name": "Color Ambient"
+      },
+      "color_ambient_named": {
+        "name": "Color Ambient: {name}"
+      },
+      "color_corner": {
+        "name": "Color Corner {nmbr}"
+      },
+      "color_corner_named": {
+        "name": "Color Corner {nmbr}: {name}"
       }
     },
     "assist_satellite": {
@@ -407,10 +436,10 @@
         "name": "Flag"
       },
       "microphone": {
-        "name": "Microphone"
+        "name": "Microphone mode"
       },
       "climate_ctl": {
-        "name": "Climate controller"
+        "name": "Climate controller 2"
       },
       "strategy_self_consumption": {
         "name": "PV surplus"
@@ -435,6 +464,18 @@
       },
       "strategy_feed_in_limit": {
         "name": "Feed-in limit"
+      },
+      "led_white": {
+        "name": "LED white"
+      },
+      "led_white_named": {
+        "name": "LED white: {name}"
+      },
+      "led_red": {
+        "name": "LED red {nmbr}"
+      },
+      "led_red_named": {
+        "name": "LED red {nmbr}: {name}"
       }
     },
     "select": {
@@ -448,18 +489,30 @@
           "critical": "Critical"
         }
       },
-      "habitron_mode": {
+      "daytime_mode": {
+        "name": "Group {group} daytime",
         "state": {
-          "on": "On",
-          "off": "Off",
           "day": "Day",
-          "update": "Update",
-          "config": "Config",
-          "night": "Night",
+          "night": "Night"
+        }
+      },
+      "alarm_mode": {
+        "name": "Group {group} alarm",
+        "state": {
+          "off": "Off",
+          "on": "On"
+        }
+      },
+      "group_mode": {
+        "name": "Group {group} mode",
+        "state": {
           "absent": "Absent",
           "present": "Present",
           "sleeping": "Sleeping",
-          "vacation": "Vacation"
+          "config": "Config",
+          "vacation": "Vacation",
+          "user1": "User 1",
+          "user2": "User 2"
         }
       },
       "stored_message": {
@@ -732,6 +785,15 @@
     },
     "duplicate_hub": {
       "message": "The hub at {host} is already configured as {uid}. Remove the duplicate entry."
+    },
+    "microphone_no_client": {
+      "message": "The microphone cannot be switched: the panel's client is not connected."
+    },
+    "voice_no_client": {
+      "message": "Voice input cannot be started: the panel's client is not connected."
+    },
+    "voice_disabled": {
+      "message": "Voice recognition is disabled on this panel."
     }
   },
   "system_health": {

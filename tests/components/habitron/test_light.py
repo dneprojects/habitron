@@ -1,45 +1,37 @@
-"""Tests for the Habitron light platform (habitron_client v2 model)."""
+"""Tests for the Habitron light platform."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from habitron_client import HabitronError
+import pytest
 
-from habitron_client import Area, ColorLed, Dimmer, Module, Output, Router
-
-from custom_components.habitron.light import (
-    DimmedOutput,
-    DimmedOutputPush,
-    HbtnColorLight,
-    SwitchedLight,
-    async_setup_entry,
+from custom_components.habitron.const import DOMAIN
+from custom_components.habitron.light import DimmedOutput, HbtnColorLight, SwitchedLight
+from homeassistant.components.light import (
+    ATTR_BRIGHTNESS,
+    ATTR_RGB_COLOR,
+    DOMAIN as LIGHT_DOMAIN,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+    ColorMode,
 )
-from homeassistant.components.light import ATTR_BRIGHTNESS, ATTR_RGB_COLOR, ColorMode
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, STATE_ON
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
+from .actuator_models import (
+    TOUCH_ADDR,
+    TOUCH_UID,
+    RealSetup,
+    entity_id_of,
+    router_with,
+    touch_controller,
+)
 from .conftest import class_attr
 
-
-def _module(uid: str = "MOD-1", typ: bytes = b"\x0a\x14", **kwargs) -> Module:
-    """Build a v2 model module (Smart Dimm by default, out_offs 0)."""
-    return Module(uid=uid, addr=5, typ=typ, name="Mod", **kwargs)
-
-
-def _coord() -> MagicMock:
-    """Build a mock coordinator whose ``client`` is an async stub."""
-    coord = MagicMock()
-    coord.client = AsyncMock()
-    coord.client.set_output = AsyncMock()
-    coord.client.set_dimmval = AsyncMock()
-    coord.client.set_rgbval = AsyncMock()
-    coord.client.set_rgb_output = AsyncMock()
-    return coord
-
-
-def _stub_write(entity) -> None:
-    entity.async_write_ha_state = MagicMock()
-
-
-# ---------------------------------------------------------------------------
-# Class-level metadata
-# ---------------------------------------------------------------------------
+DIMMER_UID = f"{TOUCH_UID}_output_10"
+DIMMER2_UID = f"{TOUCH_UID}_output_11"
+AMBIENT_UID = f"{TOUCH_UID}_rgb_led_0"
+CORNER_UID = f"{TOUCH_UID}_rgb_led_1"
 
 
 def test_color_modes_class_level() -> None:
@@ -49,229 +41,178 @@ def test_color_modes_class_level() -> None:
     assert class_attr(HbtnColorLight, "_attr_color_mode") is ColorMode.RGB
 
 
-def test_dimmed_output_translation_key() -> None:
-    """DimmedOutput exposes its icon translation key."""
-    assert class_attr(DimmedOutput, "_attr_translation_key") == "dimmed_output"
+async def test_dimmer_brightness_known_at_startup(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A lit dimmer shows its bus level right after setup, not a default."""
+    module = touch_controller()
+    module.outputs[10].is_on = True
+    await real_setup(router_with(module))
+
+    state = hass.states.get(entity_id_of(hass, LIGHT_DOMAIN, DIMMER_UID))
+    assert state.state == STATE_ON
+    assert state.attributes[ATTR_BRIGHTNESS] == 102  # 40 %
 
 
-# ---------------------------------------------------------------------------
-# SwitchedLight
-# ---------------------------------------------------------------------------
+async def test_dimmer_follows_pushed_level(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A level pushed on the dimmer member reaches the state at once."""
+    module = touch_controller()
+    module.outputs[10].is_on = True
+    await real_setup(router_with(module))
+
+    module.dimmers[0].brightness = 80
+    module.dimmers[0].notify()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id_of(hass, LIGHT_DOMAIN, DIMMER_UID))
+    assert state.attributes[ATTR_BRIGHTNESS] == 204
 
 
-def test_switched_light_unique_id_and_state() -> None:
-    """SwitchedLight exposes a stable unique id and reflects the output."""
-    out = Output(name="Lamp", nmbr=0, type=2)
-    entity = SwitchedLight(out, _module(), _coord(), 0)
-    assert entity.unique_id == "MOD-1_output_0"
-    assert entity.is_on is False
-    out.is_on = True
-    assert entity.is_on is True
+@pytest.mark.parametrize(
+    ("service_data", "level"),
+    [
+        pytest.param({}, 40, id="plain turn_on restores the last level"),
+        pytest.param({ATTR_BRIGHTNESS: 1}, 1, id="lowest brightness stays lit"),
+        pytest.param({ATTR_BRIGHTNESS: 255}, 100, id="full brightness"),
+    ],
+)
+async def test_dimmer_turn_on_level(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    service_data: dict[str, int],
+    level: int,
+) -> None:
+    """turn_on never sends level 0, which the dimmer reads as off."""
+    _entry, client = await real_setup(router_with(touch_controller()))
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: entity_id_of(hass, LIGHT_DOMAIN, DIMMER_UID), **service_data},
+        blocking=True,
+    )
+    client.set_dimmval.assert_awaited_once_with(TOUCH_ADDR, 1, level)
 
 
-def test_switched_light_empty_name_disabled() -> None:
-    """An empty output name disables the entity by default."""
-    out = Output(name=" ", nmbr=1, type=2)
-    entity = SwitchedLight(out, _module(), _coord(), 0)
-    assert entity._attr_name == "Out 2"
-    assert entity._attr_entity_registry_enabled_default is False
+async def test_dimmer_turn_off(hass: HomeAssistant, real_setup: RealSetup) -> None:
+    """turn_off switches the backing output off."""
+    _entry, client = await real_setup(router_with(touch_controller()))
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: entity_id_of(hass, LIGHT_DOMAIN, DIMMER2_UID)},
+        blocking=True,
+    )
+    client.set_output.assert_awaited_once_with(TOUCH_ADDR, 12, False)
 
 
-async def test_switched_light_turn_on_off() -> None:
-    """SwitchedLight forwards on/off to ``async_set_output``."""
-    coord = _coord()
-    entity = SwitchedLight(Output(name="Lamp", nmbr=0, type=2), _module(), coord, 0)
-    await entity.async_turn_on()
-    coord.client.set_output.assert_awaited_with(5, 1, 1)
-    await entity.async_turn_off()
-    coord.client.set_output.assert_awaited_with(5, 1, 0)
+async def test_disabled_dimmer_is_created_disabled(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A dimmer disabled on the bus exists, disabled by default."""
+    module = touch_controller()
+    module.outputs[11].type = -2
+    await real_setup(router_with(module))
+
+    entity_id = entity_id_of(hass, LIGHT_DOMAIN, DIMMER2_UID)
+    assert er.async_get(hass).async_get(entity_id).disabled_by is (
+        er.RegistryEntryDisabler.INTEGRATION
+    )
 
 
-# ---------------------------------------------------------------------------
-# DimmedOutput
-# ---------------------------------------------------------------------------
+async def test_color_light_state_and_names(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """The colour LEDs show the bus colour at startup, under translated names."""
+    module = touch_controller()
+    module.color_leds[1].name = "Door"
+    await real_setup(router_with(module))
+
+    ambient = hass.states.get(entity_id_of(hass, LIGHT_DOMAIN, AMBIENT_UID))
+    assert ambient.state == STATE_ON
+    assert ambient.attributes[ATTR_BRIGHTNESS] == 100
+    assert ambient.attributes[ATTR_RGB_COLOR] == (255, 128, 0)
+    assert ambient.attributes[ATTR_FRIENDLY_NAME] == "Touch Color Ambient"
+    corner = hass.states.get(entity_id_of(hass, LIGHT_DOMAIN, CORNER_UID))
+    assert corner.attributes[ATTR_FRIENDLY_NAME] == "Touch Color Corner 1: Door"
 
 
-def test_dimmed_output_reads_dimmer_brightness() -> None:
-    """DimmedOutput derives HA brightness (0..255) from the dimmer (0..100)."""
-    module = _module()
-    module.dimmers = [Dimmer(name="D", nmbr=0, type=2, brightness=100)]
-    out = Output(name="Lamp", nmbr=0, type=2)
-    entity = DimmedOutput(out, module, _coord(), 0)
-    _stub_write(entity)
-    entity._handle_coordinator_update()
-    assert entity.brightness == 255  # round(100 * 2.55)
+async def test_color_light_plain_turn_on_uses_bus_colour(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A plain turn_on right after setup relights the colour the LED had."""
+    _entry, client = await real_setup(router_with(touch_controller()))
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: entity_id_of(hass, LIGHT_DOMAIN, AMBIENT_UID)},
+        blocking=True,
+    )
+    client.set_rgbval.assert_awaited_once_with(TOUCH_ADDR, 0, [100, 50, 1])
 
 
-async def test_dimmed_output_turn_on_with_brightness() -> None:
-    """DimmedOutput.async_turn_on forwards a 0..100 dim value."""
-    coord = _coord()
-    module = _module()
-    module.dimmers = [Dimmer(name="D", nmbr=0, type=2)]
-    entity = DimmedOutput(Output(name="L", nmbr=0, type=2), module, coord, 0)
-    await entity.async_turn_on(**{ATTR_BRIGHTNESS: 255})
-    coord.client.set_dimmval.assert_awaited_with(5, 1, 100)
+async def test_color_light_turn_on_and_off(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """Colour and off commands reach the bus and the state follows at once."""
+    _entry, client = await real_setup(router_with(touch_controller()))
+    entity_id = entity_id_of(hass, LIGHT_DOMAIN, CORNER_UID)
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: entity_id, ATTR_RGB_COLOR: (200, 100, 0)},
+        blocking=True,
+    )
+    client.set_rgbval.assert_awaited_once_with(TOUCH_ADDR, 1, [200, 100, 1])
+    state = hass.states.get(entity_id)
+    assert state.state == STATE_ON
+    assert state.attributes[ATTR_BRIGHTNESS] == 200
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
+    client.set_rgb_output.assert_awaited_once_with(TOUCH_ADDR, 1, False)
+    assert hass.states.get(entity_id).state == "off"
 
 
-def test_dimmed_output_controller_offset() -> None:
-    """On a Smart Controller the dimmer offset shifts output 10/11 to dim 0/1."""
-    module = _module(typ=b"\x01\x02")  # controller -> out_offs 10
-    module.dimmers = [Dimmer(name="D", nmbr=0, type=2, brightness=50)]
-    out = Output(name="Lamp", nmbr=10, type=2)
-    entity = DimmedOutput(out, module, _coord(), 0)
-    assert entity._out_offs == 10
-    _stub_write(entity)
-    entity._handle_coordinator_update()
-    assert entity.brightness == 127  # round(50 * 2.55) == round(127.4999...)
+async def test_color_light_keeps_colour_while_off(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """All channels at zero keep the last colour for the next plain turn_on."""
+    module = touch_controller()
+    _entry, client = await real_setup(router_with(module))
+    module.color_leds[0].is_on = False
+    module.color_leds[0].rgb = [0, 0, 0, 0]
+    module.color_leds[0].notify()
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN,
+        SERVICE_TURN_ON,
+        {ATTR_ENTITY_ID: entity_id_of(hass, LIGHT_DOMAIN, AMBIENT_UID)},
+        blocking=True,
+    )
+    client.set_rgbval.assert_awaited_once_with(TOUCH_ADDR, 0, [100, 50, 1])
 
 
-async def test_dimmed_output_push_listener_lifecycle() -> None:
-    """DimmedOutputPush subscribes/unsubscribes the output listener."""
-    module = _module()
-    module.dimmers = [Dimmer(name="D", nmbr=0, type=2)]
-    out = Output(name="L", nmbr=0, type=2)
-    entity = DimmedOutputPush(out, module, _coord(), 0)
-    with (
-        patch(
-            "homeassistant.helpers.update_coordinator."
-            "CoordinatorEntity.async_added_to_hass",
-            new=AsyncMock(),
-        ),
-        patch(
-            "homeassistant.helpers.update_coordinator."
-            "CoordinatorEntity.async_will_remove_from_hass",
-            new=AsyncMock(),
-        ),
-    ):
-        await entity.async_added_to_hass()
-        assert len(out._listeners) == 1
-        await entity.async_will_remove_from_hass()
-        assert len(out._listeners) == 0
+async def test_command_error_is_translated(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A failing bus command surfaces as a translated error."""
+    _entry, client = await real_setup(router_with(touch_controller()))
+    client.set_dimmval.side_effect = HabitronError("no answer")
 
-
-# ---------------------------------------------------------------------------
-# HbtnColorLight
-# ---------------------------------------------------------------------------
-
-
-def _cled(nmbr: int = 1, name: str = "Corner", type_: int = 4) -> ColorLed:
-    return ColorLed(name=name, nmbr=nmbr, type=type_, rgb=[0, 0, 0, 0])
-
-
-def test_color_light_unique_id_and_is_on() -> None:
-    """HbtnColorLight exposes a stable unique id and reflects is_on."""
-    cled = _cled()
-    entity = HbtnColorLight(cled, _module(), _coord(), 0)
-    assert entity.unique_id == "MOD-1_rgb_led_1"
-    assert entity.is_on is False
-    cled.is_on = True
-    assert entity.is_on is True
-
-
-def test_color_light_empty_name_and_corner_icons() -> None:
-    """Empty name falls back; corner LEDs get directional icons."""
-    entity = HbtnColorLight(_cled(nmbr=2, name=""), _module(), _coord(), 0)
-    assert entity._attr_name == "CLED 2"
-    assert entity._attr_icon == "mdi:arrow-top-right-bold-box-outline"
-
-
-def test_color_light_negative_type_disabled() -> None:
-    """A negative colour-LED type disables the entity by default."""
-    entity = HbtnColorLight(_cled(type_=-4), _module(), _coord(), 0)
-    assert entity._attr_entity_registry_enabled_default is False
-
-
-def test_color_light_handle_update_derives_color_and_brightness() -> None:
-    """_handle_coordinator_update rescales the dimmed rgb to a 100% colour."""
-    cled = _cled()
-    cled.is_on = True
-    cled.rgb = [128, 64, 0, 0]
-    entity = HbtnColorLight(cled, _module(), _coord(), 0)
-    _stub_write(entity)
-    entity._handle_coordinator_update()
-    assert entity.brightness == 128
-    assert entity.rgb_color == (255, 128, 0)
-
-
-def test_color_light_handle_update_all_off_keeps_last_state() -> None:
-    """When all channels are zero the last colour and brightness are kept."""
-    cled = _cled()
-    cled.is_on = True
-    cled.rgb = [128, 64, 0, 0]
-    entity = HbtnColorLight(cled, _module(), _coord(), 0)
-    _stub_write(entity)
-    entity._handle_coordinator_update()
-
-    cled.is_on = False
-    cled.rgb = [0, 0, 0, 0]
-    entity._handle_coordinator_update()
-    assert entity.brightness == 128
-    assert entity.rgb_color == (255, 128, 0)
-
-
-async def test_color_light_plain_turn_on_restores_last_brightness() -> None:
-    """A turn_on without attributes relights the last colour and brightness."""
-    coord = _coord()
-    cled = _cled()
-    cled.is_on = True
-    cled.rgb = [128, 64, 0, 0]
-    entity = HbtnColorLight(cled, cled_module := _module(), coord, 0)
-    _stub_write(entity)
-    entity._handle_coordinator_update()
-
-    # The LED is switched off and the module reports all channels zero.
-    await entity.async_turn_off()
-    cled.rgb = [0, 0, 0, 0]
-    entity._handle_coordinator_update()
-
-    await entity.async_turn_on()
-    coord.client.set_rgbval.assert_awaited_with(cled_module.addr, 1, [128, 64, 1])
-
-
-async def test_color_light_turn_on_sets_rgb() -> None:
-    """HbtnColorLight.async_turn_on writes the dimmed rgb to the bus + model."""
-    coord = _coord()
-    cled = _cled()
-    entity = HbtnColorLight(cled, _module(), coord, 0)
-    await entity.async_turn_on(**{ATTR_RGB_COLOR: (200, 100, 0), ATTR_BRIGHTNESS: 255})
-    assert cled.is_on is True
-    assert cled.rgb == [200, 100, 1, 0]  # blue channel clamped to min 1
-    coord.client.set_rgbval.assert_awaited_with(5, 1, [200, 100, 1])
-
-
-async def test_color_light_turn_off() -> None:
-    """HbtnColorLight.async_turn_off clears the LED and notifies the bus."""
-    coord = _coord()
-    cled = _cled()
-    cled.is_on = True
-    entity = HbtnColorLight(cled, _module(), coord, 0)
-    await entity.async_turn_off()
-    assert cled.is_on is False
-    coord.client.set_rgb_output.assert_awaited_with(5, 1, 0)
-
-
-# ---------------------------------------------------------------------------
-# async_setup_entry
-# ---------------------------------------------------------------------------
-
-
-async def test_async_setup_entry_emits_dimmer_and_color(hass: HomeAssistant) -> None:
-    """async_setup_entry creates dimmed outputs and colour LEDs."""
-    module = Module(uid="MOD-1", addr=5, typ=b"\x01\x04", name="Touch")
-    module.outputs = [Output(name="Dim", nmbr=0, type=2)]
-    module.dimmers = [Dimmer(name="Dim", nmbr=0, type=2)]
-    module.color_leds = [ColorLed(name="", nmbr=0, type=4, rgb=[0, 0, 0, 0])]
-    router = Router(uid="ROUTER-1")
-    router.modules = [module]
-    router.areas = [Area(nmbr=0, name="House")]
-    entry = MagicMock()
-    entry.runtime_data.router = router
-    entry.runtime_data.coordinator = _coord()
-
-    added: list = []
-    with patch("custom_components.habitron.light.er.async_get") as mock_get:
-        mock_get.return_value.async_get_entity_id = MagicMock(return_value=None)
-        await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
-
-    assert any(isinstance(e, DimmedOutputPush) for e in added)
-    assert any(isinstance(e, HbtnColorLight) for e in added)
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            LIGHT_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: entity_id_of(hass, LIGHT_DOMAIN, DIMMER_UID)},
+            blocking=True,
+        )
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "command_failed"

@@ -1,23 +1,18 @@
 """Platform for button integration."""
 
-import logging
-from typing import TYPE_CHECKING
-
 from habitron_client import HbtnCommand, Logic, Module, Router, SmartController
 
-from homeassistant.components.button import ButtonEntity
+from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import hbtn_device_info
-from .coordinator import HabitronConfigEntry
+from ._helpers import habitron_command, hbtn_device_info
+from .const import DOMAIN
+from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
-if TYPE_CHECKING:
-    from .coordinator import HbtnCoordinator
-
-_LOGGER = logging.getLogger(__name__)
 PARALLEL_UPDATES = 1
 
 
@@ -67,275 +62,281 @@ async def async_setup_entry(
         async_add_entities(new_devices)
 
 
-class CollCmdButton(ButtonEntity):
-    """Button to trigger a collective (router) command."""
+class HbtnButton(CoordinatorEntity[HbtnCoordinator], ButtonEntity):
+    """Base for Habitron buttons, available while the hub answers."""
 
     _attr_has_entity_name = True
+
+    def __init__(self, coordinator: HbtnCoordinator, device_uid: str) -> None:
+        """Link the button to its device."""
+        super().__init__(coordinator)
+        self._attr_device_info = hbtn_device_info(device_uid)
+
+
+class CollCmdButton(HbtnButton):
+    """Button to trigger a collective (router) command."""
+
+    _attr_translation_key = "collective_command"
 
     def __init__(self, coll_cmd: HbtnCommand, coordinator: HbtnCoordinator) -> None:
         """Initialize a collective-command button."""
-        self._smhub = coordinator
+        super().__init__(coordinator, coordinator.router.uid)
         self._nmbr = coll_cmd.nmbr
-        self._attr_name = f"Cmd {self._nmbr}: {coll_cmd.name}"
+        self._attr_translation_placeholders = {
+            "nmbr": str(self._nmbr),
+            "name": coll_cmd.name,
+        }
         self._attr_unique_id = f"{coordinator.uid}_collective_command_{self._nmbr}"
 
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return information to link this entity with the router device."""
-        return hbtn_device_info(self._smhub.router.uid)
-
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._smhub.client.call_coll_command(self._nmbr)
+        await self.coordinator.client.call_coll_command(self._nmbr)
 
 
-class DirCmdButton(ButtonEntity):
+class DirCmdButton(HbtnButton):
     """Button to trigger a direct command on a module."""
 
-    _attr_has_entity_name = True
+    _attr_translation_key = "direct_command"
 
     def __init__(
         self, dir_cmd: HbtnCommand, module: Module, coordinator: HbtnCoordinator
     ) -> None:
         """Initialize a direct-command button."""
+        super().__init__(coordinator, module.uid)
         self._module = module
-        self._smhub = coordinator
         self._nmbr = dir_cmd.nmbr
-        self._attr_name = f"DirectCmd {self._nmbr}: {dir_cmd.name}"
+        self._attr_translation_placeholders = {
+            "nmbr": str(self._nmbr),
+            "name": dir_cmd.name,
+        }
         self._attr_unique_id = f"{module.uid}_direct_command_{self._nmbr}"
-        self._attr_device_info = hbtn_device_info(module.uid)
 
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._smhub.client.call_dir_command(self._module.addr, self._nmbr)
+        await self.coordinator.client.call_dir_command(self._module.addr, self._nmbr)
 
 
-class VisCmdButton(ButtonEntity):
+class VisCmdButton(HbtnButton):
     """Button to trigger a visualization command on a module."""
 
-    _attr_has_entity_name = True
+    _attr_translation_key = "vis_command"
 
     def __init__(
         self, vis_cmd: HbtnCommand, module: Module, coordinator: HbtnCoordinator
     ) -> None:
         """Initialize a visualization-command button."""
+        super().__init__(coordinator, module.uid)
         self._module = module
-        self._smhub = coordinator
         self._nmbr = vis_cmd.nmbr
-        no_hi = int(self._nmbr / 256)
-        no_lo = self._nmbr - no_hi * 256
-        self._attr_name = f"VisCmd {no_hi}/{no_lo}: {vis_cmd.name}"
+        no_hi, no_lo = divmod(self._nmbr, 256)
+        self._attr_translation_placeholders = {
+            "high": str(no_hi),
+            "low": str(no_lo),
+            "name": vis_cmd.name,
+        }
         self._attr_unique_id = f"{module.uid}_vis_command_{self._nmbr}"
-        self._attr_device_info = hbtn_device_info(module.uid)
 
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._smhub.client.call_vis_command(self._module.addr, self._nmbr)
+        await self.coordinator.client.call_vis_command(self._module.addr, self._nmbr)
 
 
-class RestartButton(ButtonEntity):
+class RestartButton(HbtnButton):
     """Button to restart a single module or the router."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "module_reset"
-    _attr_name = "Reset"
+    _attr_device_class = ButtonDeviceClass.RESTART
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, target: Module | Router, coordinator: HbtnCoordinator) -> None:
         """Initialize a restart button for a module or the router."""
+        super().__init__(coordinator, target.uid)
         self._target = target
-        self._smhub = coordinator
         self._attr_unique_id = f"{target.uid}_restart"
-        self._attr_device_info = hbtn_device_info(target.uid)
 
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
         if isinstance(self._target, Module):
-            await self._smhub.client.module_restart(self._target.addr)
+            await self.coordinator.client.module_restart(self._target.addr)
         else:
-            await self._smhub.client.module_restart(0)
+            await self.coordinator.client.module_restart(0)
 
 
-class RestartFwdTableButton(ButtonEntity):
+class RestartFwdTableButton(HbtnButton):
     """Button to restart the router forwarding table."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "restart_fwd_table"
-    _attr_name = "Restart Forward Table"
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, router: Router, coordinator: HbtnCoordinator) -> None:
         """Initialize the forward-table restart button."""
-        self._smhub = coordinator
+        super().__init__(coordinator, router.uid)
         self._attr_unique_id = f"{router.uid}_restart_forward_table"
-        self._attr_device_info = hbtn_device_info(router.uid)
 
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._smhub.client.restart_fwd_tbl()
+        await self.coordinator.client.restart_fwd_tbl()
 
 
-class RestartAllButton(ButtonEntity):
+class RestartAllButton(HbtnButton):
     """Button to restart all modules."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "router_reset_all"
-    _attr_name = "Reset all modules"
+    _attr_device_class = ButtonDeviceClass.RESTART
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, router: Router, coordinator: HbtnCoordinator) -> None:
         """Initialize the reset-all button."""
-        self._smhub = coordinator
+        super().__init__(coordinator, router.uid)
         self._attr_unique_id = f"{router.uid}_restart_all_modules"
-        self._attr_device_info = hbtn_device_info(router.uid)
 
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._smhub.client.module_restart(0xFF)
+        await self.coordinator.client.module_restart(0xFF)
 
 
-class RestartHubButton(ButtonEntity):
+class RestartHubButton(HbtnButton):
     """Button to restart the SmartHub."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "hub_restart"
-    _attr_name = "Restart Hub"
+    _attr_device_class = ButtonDeviceClass.RESTART
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator: HbtnCoordinator) -> None:
         """Initialize the hub-restart button."""
-        self._smhub = coordinator
+        super().__init__(coordinator, coordinator.uid)
         self._attr_unique_id = f"{coordinator.uid}_restart"
-        self._attr_device_info = hbtn_device_info(coordinator.uid)
 
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._smhub.restart()
+        await self.coordinator.restart()
 
 
-class RebootHubButton(ButtonEntity):
+class RebootHubButton(HbtnButton):
     """Button to reboot the SmartHub."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "hub_reboot"
-    _attr_name = "Reboot Hub"
+    _attr_device_class = ButtonDeviceClass.RESTART
     _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator: HbtnCoordinator) -> None:
         """Initialize the hub-reboot button."""
-        self._smhub = coordinator
+        super().__init__(coordinator, coordinator.uid)
         self._attr_unique_id = f"{coordinator.uid}_reboot"
-        self._attr_device_info = hbtn_device_info(coordinator.uid)
 
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._smhub.reboot()
+        await self.coordinator.reboot()
 
 
-class CountUpButton(ButtonEntity):
+class CountUpButton(HbtnButton):
     """Button to increment a counter."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "count_up"
 
     def __init__(
         self, counter: Logic, module: Module, coordinator: HbtnCoordinator
     ) -> None:
         """Initialize a count-up button."""
+        super().__init__(coordinator, module.uid)
         self._module = module
-        self._smhub = coordinator
         self._nmbr = counter.nmbr + 1
-        self._attr_name = f"Count up {self._nmbr}: {counter.name}"
+        self._attr_translation_placeholders = {
+            "nmbr": str(self._nmbr),
+            "name": counter.name,
+        }
         self._attr_unique_id = f"{module.uid}_counter_up_{self._nmbr}"
-        self._attr_device_info = hbtn_device_info(module.uid)
 
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._smhub.client.inc_dec_counter(self._module.addr, self._nmbr, 1)
+        await self.coordinator.client.inc_dec_counter(self._module.addr, self._nmbr, 1)
 
 
-class CountDownButton(ButtonEntity):
+class CountDownButton(HbtnButton):
     """Button to decrement a counter."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "count_down"
 
     def __init__(
         self, counter: Logic, module: Module, coordinator: HbtnCoordinator
     ) -> None:
         """Initialize a count-down button."""
+        super().__init__(coordinator, module.uid)
         self._module = module
-        self._smhub = coordinator
         self._nmbr = counter.nmbr + 1
-        self._attr_name = f"Count down {self._nmbr}: {counter.name}"
+        self._attr_translation_placeholders = {
+            "nmbr": str(self._nmbr),
+            "name": counter.name,
+        }
         self._attr_unique_id = f"{module.uid}_counter_down_{self._nmbr}"
-        self._attr_device_info = hbtn_device_info(module.uid)
 
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._smhub.client.inc_dec_counter(self._module.addr, self._nmbr, 2)
+        await self.coordinator.client.inc_dec_counter(self._module.addr, self._nmbr, 2)
 
 
-class ResetChannelPowerButton(ButtonEntity):
+class ResetChannelPowerButton(HbtnButton):
     """Button to power-cycle a router channel."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "power_cycle"
 
     def __init__(
         self, router: Router, coordinator: HbtnCoordinator, channel: int
     ) -> None:
         """Initialize a power-cycle button."""
-        self._smhub = coordinator
+        super().__init__(coordinator, router.uid)
         self._chan = channel
-        self._attr_name = f"Power cycle router channel {self._chan}"
+        self._attr_translation_placeholders = {"channel": str(channel)}
         self._attr_unique_id = f"{router.uid}_power_cycle_{self._chan}"
-        self._attr_device_info = hbtn_device_info(router.uid)
 
+    @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self._smhub.client.power_cycle_channel(self._chan)
+        await self.coordinator.client.power_cycle_channel(self._chan)
 
 
-class SpeechButton(ButtonEntity):
+class SpeechButton(HbtnButton):
     """Button to trigger a voice-input request on a Smart Controller Touch."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "voice_input"
-    _attr_name = "Activate voice input"
 
     def __init__(self, module: SmartController, coordinator: HbtnCoordinator) -> None:
         """Initialize a speech button."""
+        super().__init__(coordinator, module.uid)
         self._module = module
-        self._stream_name = module.stream_name
         self._provider = coordinator.ws_provider
         self._attr_unique_id = f"{module.uid}_activate_voice_input"
-        self._attr_device_info = hbtn_device_info(module.uid)
 
     async def async_press(self) -> None:
-        """Handle the button press by sending a WebSocket message to the client."""
+        """Ask the panel's client to start listening."""
+        stream_name = self._module.stream_name
         connections = self._provider.active_ws_connections if self._provider else {}
-        ws_connection = connections.get(self._stream_name)
-        if not ws_connection:
-            _LOGGER.info(
-                "Could not send voice activate request: no client for stream '%s'",
-                self._stream_name,
+        if (ws_connection := connections.get(stream_name)) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="voice_no_client"
             )
-            return
         satellite = (
-            self._provider.assist_satellites.get(self._stream_name)
+            self._provider.assist_satellites.get(stream_name)
             if self._provider
             else None
         )
-        if satellite is not None and not satellite.recognition_disabled:
-            ws_connection.send_message(
-                {
-                    "type": "habitron/voice_activate_request",
-                    "payload": {"entity_id": satellite.entity_id},
-                }
+        if satellite is None or satellite.recognition_disabled:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="voice_disabled"
             )
-        else:
-            _LOGGER.info(
-                "Voice recognition disabled for stream '%s'; not activating",
-                self._stream_name,
-            )
+        ws_connection.send_message(
+            {
+                "type": "habitron/voice_activate_request",
+                "payload": {"entity_id": satellite.entity_id},
+            }
+        )

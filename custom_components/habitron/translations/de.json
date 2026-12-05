@@ -123,21 +123,50 @@
         "name": "Hub Reboot"
       },
       "count_up": {
-        "name": "Hochzählen"
+        "name": "Hochzählen {nmbr}: {name}"
       },
       "count_down": {
-        "name": "Runterzählen"
+        "name": "Runterzählen {nmbr}: {name}"
       },
       "power_cycle": {
-        "name": "Strom aus/ein"
+        "name": "Router-Kanal {channel} aus/ein"
       },
       "voice_input": {
         "name": "Spracheingabe"
+      },
+      "collective_command": {
+        "name": "Sammelbefehl {nmbr}: {name}"
+      },
+      "direct_command": {
+        "name": "Direktbefehl {nmbr}: {name}"
+      },
+      "vis_command": {
+        "name": "Visu-Befehl {high}/{low}: {name}"
+      }
+    },
+    "climate": {
+      "climate": {
+        "name": "Klima"
+      },
+      "climate_2": {
+        "name": "Klima 2"
       }
     },
     "light": {
       "dimmed_output": {
         "name": "Gedimmter Ausgang"
+      },
+      "color_ambient": {
+        "name": "Farbe Ambiente"
+      },
+      "color_ambient_named": {
+        "name": "Farbe Ambiente: {name}"
+      },
+      "color_corner": {
+        "name": "Farbe Ecke {nmbr}"
+      },
+      "color_corner_named": {
+        "name": "Farbe Ecke {nmbr}: {name}"
       }
     },
     "assist_satellite": {
@@ -413,7 +442,7 @@
         "name": "Mikrofon"
       },
       "climate_ctl": {
-        "name": "Klimaregler"
+        "name": "Klimaregler 2"
       },
       "strategy_self_consumption": {
         "name": "PV-Überschuss"
@@ -438,6 +467,18 @@
       },
       "strategy_feed_in_limit": {
         "name": "Einspeise-Deckel"
+      },
+      "led_white": {
+        "name": "LED weiß"
+      },
+      "led_white_named": {
+        "name": "LED weiß: {name}"
+      },
+      "led_red": {
+        "name": "LED rot {nmbr}"
+      },
+      "led_red_named": {
+        "name": "LED rot {nmbr}: {name}"
       }
     },
     "select": {
@@ -451,18 +492,30 @@
           "critical": "Kritisch"
         }
       },
-      "habitron_mode": {
+      "daytime_mode": {
+        "name": "Gruppe {group} Tageszeit",
         "state": {
-          "on": "Aktiv",
-          "off": "Aus",
           "day": "Tag",
-          "update": "Update",
-          "config": "Konfiguration",
-          "night": "Nacht",
+          "night": "Nacht"
+        }
+      },
+      "alarm_mode": {
+        "name": "Gruppe {group} Alarm",
+        "state": {
+          "off": "Aus",
+          "on": "Aktiv"
+        }
+      },
+      "group_mode": {
+        "name": "Gruppe {group} Modus",
+        "state": {
           "absent": "Abwesend",
           "present": "Anwesend",
           "sleeping": "Schlafen",
-          "vacation": "Urlaub"
+          "config": "Konfiguration",
+          "vacation": "Urlaub",
+          "user1": "Benutzer 1",
+          "user2": "Benutzer 2"
         }
       },
       "stored_message": {
@@ -735,6 +788,15 @@
     },
     "duplicate_hub": {
       "message": "Der Hub unter {host} ist bereits als {uid} eingerichtet. Entfernen Sie den doppelten Eintrag."
+    },
+    "microphone_no_client": {
+      "message": "Das Mikrofon kann nicht geschaltet werden: Der Client des Panels ist nicht verbunden."
+    },
+    "voice_no_client": {
+      "message": "Die Spracheingabe kann nicht gestartet werden: Der Client des Panels ist nicht verbunden."
+    },
+    "voice_disabled": {
+      "message": "Die Spracherkennung ist auf diesem Panel deaktiviert."
     }
   },
   "system_health": {

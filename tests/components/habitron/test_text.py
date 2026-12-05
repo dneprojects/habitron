@@ -3,13 +3,15 @@
 from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, MagicMock
 
-from habitron_client import HbtnCommand, Module, Router
+from habitron_client import HabitronError, HbtnCommand, Module, Router
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron.const import DOMAIN
 from custom_components.habitron.text import HbtnDisplayText, async_setup_entry
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 
 
@@ -21,9 +23,15 @@ def _client() -> MagicMock:
     return AsyncMock()
 
 
+def _coord(client: MagicMock) -> MagicMock:
+    coord = MagicMock()
+    coord.client = client
+    return coord
+
+
 def test_display_text_unique_id() -> None:
     """The display-text entity exposes a stable unique id and starts empty."""
-    entity = HbtnDisplayText(_module(), _client())
+    entity = HbtnDisplayText(_module(), _coord(_client()))
     assert entity.unique_id == "MOD-1_message"
     assert entity.native_value == ""
 
@@ -31,7 +39,7 @@ def test_display_text_unique_id() -> None:
 async def test_display_text_set_value_forwards_to_bus() -> None:
     """Setting a value forwards it to the module display."""
     client = _client()
-    entity = HbtnDisplayText(_module(), client)
+    entity = HbtnDisplayText(_module(), _coord(client))
     entity.async_write_ha_state = MagicMock()
     await entity.async_set_value("Hello")
     client.send_message_text.assert_awaited_with(5, "Hello")
@@ -46,7 +54,6 @@ async def test_async_setup_entry_only_for_display_modules(hass: HomeAssistant) -
     router.modules = [display, plain]
     entry = MagicMock()
     entry.runtime_data.router = router
-    entry.runtime_data.client = _client()
 
     added: list = []
     await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
@@ -115,7 +122,7 @@ async def test_set_value_resolves_and_echoes(typed: str, shown: str) -> None:
     would otherwise use is not carried out by the HbtnCoordinator.
     """
     client = _client()
-    entity = HbtnDisplayText(_module_with_messages(), client)
+    entity = HbtnDisplayText(_module_with_messages(), _coord(client))
     entity.async_write_ha_state = MagicMock()
 
     await entity.async_set_value(typed)
@@ -137,10 +144,47 @@ async def test_a_message_named_like_a_number_wins_over_that_id() -> None:
         HbtnCommand(name="Besuch", nmbr=5),
     ]
     client = _client()
-    entity = HbtnDisplayText(module, client)
+    entity = HbtnDisplayText(module, _coord(client))
     entity.async_write_ha_state = MagicMock()
 
     await entity.async_set_value("5")
 
     client.send_message_text.assert_awaited_once_with(5, "5")
     assert entity.native_value == "5"
+
+
+async def test_set_value_error_is_translated(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """A refused display write raises a translated error and keeps the value."""
+    router = Router(uid="rt_1")
+    router.modules = [_module()]
+    _entry, client = await real_setup(router)
+    client.send_message_text.side_effect = HabitronError("no answer")
+    entity_id = er.async_get(hass).async_get_entity_id("text", DOMAIN, "MOD-1_message")
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            "text",
+            "set_value",
+            {"entity_id": entity_id, "value": "Hello"},
+            blocking=True,
+        )
+    assert err.value.translation_key == "command_failed"
+    assert hass.states.get(entity_id).state == ""
+
+
+async def test_display_text_follows_hub_availability(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """The display text is unavailable while the hub does not answer."""
+    router = Router(uid="rt_1")
+    router.modules = [_module()]
+    entry, _client = await real_setup(router)
+    entity_id = er.async_get(hass).async_get_entity_id("text", DOMAIN, "MOD-1_message")
+
+    entry.runtime_data.last_update_success = False
+    entry.runtime_data.async_update_listeners()
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE

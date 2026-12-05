@@ -21,11 +21,12 @@ from habitron_client import (
     HabitronError,
     HbtnCommand,
     Module,
+    Router,
 )
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -73,6 +74,30 @@ def deviating_area_id(
     if area_index in (0, area_member) or area_index not in area_ids:
         return None
     return area_ids[area_index]
+
+
+@callback
+def async_deviating_area(
+    hass: HomeAssistant, router: Router, area_index: int, area_member: int
+) -> str | None:
+    """Return the HA area a new entity deviates into, creating only that area."""
+    if area_index in (0, area_member):
+        return None
+    for area in router.areas:
+        if area.nmbr == area_index:
+            return ar.async_get(hass).async_get_or_create(area.name).id
+    return None
+
+
+@callback
+def async_known_unique_ids(hass: HomeAssistant, entry_id: str) -> set[str]:
+    """Return the unique ids already registered for a config entry."""
+    return {
+        registered.unique_id
+        for registered in er.async_entries_for_config_entry(
+            er.async_get(hass), entry_id
+        )
+    }
 
 
 class HbtnAreaMixin(Entity):
