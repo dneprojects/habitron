@@ -679,8 +679,8 @@ async def test_voice_pipeline_end_acks_for_inactive_pipeline() -> None:
 # ---------- tts_playback_finished ----------
 
 
-async def test_tts_playback_finished_sets_event_and_idles_satellite() -> None:
-    """playback_finished sets the asyncio.Event and IDLEs the satellite."""
+async def test_tts_playback_finished_reaches_run_and_satellite() -> None:
+    """The playback end reaches the run's event and the satellite."""
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
@@ -696,7 +696,7 @@ async def test_tts_playback_finished_sets_event_and_idles_satellite() -> None:
         {"id": 1, "type": "habitron/tts_playback_finished"},
     )
     assert event.is_set()
-    sat.set_idle.assert_called()
+    sat.playback_finished.assert_called_once()
 
 
 # ---------- webrtc_answer ----------

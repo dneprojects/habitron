@@ -188,37 +188,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             connection.send_result(msg["id"])
             return
 
-        # Determine pipeline configuration based on the registered satellite entity
-        pipeline_id = None
-        device_id = None
-        satellite_id = None
-        tts_voice = None
-        satellite = provider.assist_satellites.get(stream_name)
-
-        if satellite:
-            # Use the satellite's entity_id and device_id
-            satellite_id = satellite.entity_id
-            if satellite.registry_entry:
-                device_id = satellite.registry_entry.device_id
-            # pipeline_id/tts_voice stay None: Home Assistant resolves the
-            # voice pipeline (STT/TTS engines and voice) centrally via the
-            # preferred Assist pipeline.
-
-            _LOGGER.debug(
-                "Found satellite '%s' (device: %s, entity: %s), using pipeline: %s, voice: %s",
-                stream_name,
-                device_id,
-                satellite_id,
-                pipeline_id,
-                tts_voice,
-            )
-        else:
-            # Fallback if no satellite entity is registered for this stream name
-            _LOGGER.warning(
-                "No assist_satellite found for stream '%s', using default pipeline and no device/entity ID",
-                stream_name,
-            )
-
         # Prepare per-pipeline state and start the task atomically:
         # we want voice_pipelines[stream_name] to be visible to the
         # first ``handle_voice_audio_chunk`` call, even if it arrives
@@ -232,10 +201,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 connection,
                 stream_name,
                 context,
-                pipeline_id,
-                device_id,
-                satellite_id,
-                tts_voice,
                 audio_queue,
                 playback_finished_event,
             ),
@@ -353,12 +318,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 event.set()
 
         if satellite := provider.assist_satellites.get(stream_name):
-            _LOGGER.info(
-                "Client finished TTS playback, setting satellite %s state to IDLE",
-                satellite.entity_id,
-            )
-            # Call inherited method to set state to IDLE
-            satellite.set_idle()
+            satellite.playback_finished()
 
         connection.send_result(msg["id"])  # Acknowledge command
 
