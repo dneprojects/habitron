@@ -132,6 +132,11 @@ async def run_voice_pipeline(
             return
         if run.tts_task:
             await run.tts_task
+            if (entry := provider.voice_pipelines.get(stream_name)) is not None and (
+                entry["task"] is asyncio.current_task()
+            ):
+                # Only playback is left: a new run on the panel may take over.
+                entry["awaiting_playback"] = True
             try:
                 await asyncio.wait_for(
                     playback_finished_event.wait(), timeout=PLAYBACK_TIMEOUT
@@ -150,10 +155,11 @@ async def run_voice_pipeline(
             run.tts_task.cancel()
         if satellite is not None and satellite.panel_run is run:
             satellite.panel_run = None
-        # A newer run for this stream may already own the entry.
+        # A newer run for this stream may already own the entry; the panel
+        # has moved on to it, so this run reports nothing.
         entry = provider.voice_pipelines.get(stream_name)
-        if entry is not None and entry["task"] is asyncio.current_task():
-            del provider.voice_pipelines[stream_name]
-        connection.send_message(
-            {"type": "habitron/voice_pipeline_finished", "error": last_err}
-        )
+        if entry is None or entry["task"] is asyncio.current_task():
+            provider.voice_pipelines.pop(stream_name, None)
+            connection.send_message(
+                {"type": "habitron/voice_pipeline_finished", "error": last_err}
+            )

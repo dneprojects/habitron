@@ -78,12 +78,14 @@ async def test_run_goes_through_the_satellite_and_finishes() -> None:
 
 
 async def test_run_keeps_a_newer_runs_state() -> None:
-    """An ending run does not remove the entry of a run started after it."""
+    """A superseded run leaves the newer run's entry and reports nothing."""
     provider = _provider(_satellite())
     newer = {"task": MagicMock()}
     provider.voice_pipelines[STREAM] = newer
-    await _run(provider, MagicMock())
+    connection = MagicMock()
+    await _run(provider, connection)
     assert provider.voice_pipelines[STREAM] is newer
+    connection.send_message.assert_not_called()
 
 
 async def test_run_without_satellite_reports_it() -> None:

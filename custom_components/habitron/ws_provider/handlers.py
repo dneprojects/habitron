@@ -178,6 +178,12 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             return
         provider, stream_name = client
 
+        # A run that only waits for the panel's playback gives way.
+        if (previous := provider.voice_pipelines.get(stream_name)) and previous.get(
+            "awaiting_playback"
+        ):
+            previous["playback_event"].set()
+            del provider.voice_pipelines[stream_name]
         # Ignore if pipeline already running for this client
         if stream_name in provider.voice_pipelines:
             _LOGGER.debug(
