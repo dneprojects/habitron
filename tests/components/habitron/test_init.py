@@ -303,7 +303,7 @@ async def test_setup_entry_post_refresh_errors_are_not_masked(
     """An error after the first refresh is a setup error, not a retry.
 
     The failed setup still runs the on-unload callbacks, so no provider is left
-    registered for the cameras.
+    loaded.
     """
     mock_config_entry.add_to_hass(hass)
     with patch(
@@ -314,7 +314,6 @@ async def test_setup_entry_post_refresh_errors_are_not_masked(
         await hass.async_block_till_done()
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert loaded_providers(hass) == []
-    mock_ws_provider.return_value.assert_called_once()
 
 
 @pytest.mark.parametrize(

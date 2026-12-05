@@ -31,11 +31,7 @@ def _make_provider(hass: MagicMock | None = None) -> HabitronWebRTCProvider:
         hass.data = {}
         hass.bus = MagicMock()
         hass.async_create_background_task = MagicMock()
-    rtr = MagicMock()
-    with patch(
-        "custom_components.habitron.ws_provider.provider.async_register_webrtc_provider"
-    ):
-        return HabitronWebRTCProvider(hass, rtr)
+    return HabitronWebRTCProvider(hass, MagicMock())
 
 
 def _registered_handlers(provider: HabitronWebRTCProvider) -> dict[str, object]:

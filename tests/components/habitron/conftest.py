@@ -200,22 +200,15 @@ def mock_coordinator_setup() -> Generator[MagicMock]:
 
 @pytest.fixture
 def mock_ws_provider() -> Generator[MagicMock]:
-    """Patch the WebRTC provider so its constructor does not register globally.
+    """Stub the provider's websocket handler registration.
 
-    Also stubs ``async_register_websocket_handlers`` because it would
-    install 15 WebSocket command handlers that hold references which can
-    block the test event loop during teardown.
+    The real handlers hold references that can block the test event loop
+    during teardown.
     """
-    with (
-        patch(
-            "custom_components.habitron.ws_provider.provider.async_register_webrtc_provider",
-            return_value=MagicMock(),
-        ) as mock_register,
-        patch(
-            "custom_components.habitron.ws_provider."
-            "HabitronWebRTCProvider.async_register_websocket_handlers",
-        ),
-    ):
+    with patch(
+        "custom_components.habitron.ws_provider."
+        "HabitronWebRTCProvider.async_register_websocket_handlers",
+    ) as mock_register:
         yield mock_register
 
 

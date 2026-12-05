@@ -21,16 +21,10 @@ from homeassistant.exceptions import HomeAssistantError
 
 
 def _make_provider() -> HabitronWebRTCProvider:
-    """Build a provider with ``async_register_webrtc_provider`` mocked out."""
+    """Build a provider over a mocked hass and router."""
     hass = MagicMock()
     hass.data = {}
-    rtr = MagicMock()
-    with patch(
-        "custom_components.habitron.ws_provider.provider."
-        "async_register_webrtc_provider",
-        return_value=MagicMock(),
-    ):
-        return HabitronWebRTCProvider(hass, rtr)
+    return HabitronWebRTCProvider(hass, MagicMock())
 
 
 def test_filter_ipv6_candidates_drops_ip6_lines() -> None:
@@ -53,7 +47,7 @@ def test_filter_ipv6_candidates_returns_input_when_no_ip6() -> None:
 
 
 def test_init_seeds_state_containers_and_registers_provider() -> None:
-    """__init__ wires up the state dicts and registers as a WebRTC provider."""
+    """__init__ wires up the state dicts and joins the loaded providers."""
     provider = _make_provider()
     assert provider.active_ws_connections == {}
     assert provider.webrtc_futures == {}
@@ -64,28 +58,18 @@ def test_init_seeds_state_containers_and_registers_provider() -> None:
     assert provider.media_players == {}
     assert provider.assist_satellites == {}
     assert provider.voice_pipelines == {}
-    assert provider._remove_provider is not None
     assert loaded_providers(provider.hass) == [provider]
-
-
-def test_domain_returns_habitron() -> None:
-    """``domain`` returns the package DOMAIN constant."""
-    provider = _make_provider()
-    assert provider.domain == "habitron"
 
 
 def test_async_close_unregisters_and_clears_state() -> None:
     """``async_close`` detaches and clears every state container."""
     provider = _make_provider()
-    remove_cb = provider._remove_provider
     provider.active_ws_connections["s1"] = MagicMock()
     provider.media_players["s1"] = MagicMock()
     provider.assist_satellites["s1"] = MagicMock()
     provider.voice_pipelines["s1"] = {"task": MagicMock(done=lambda: False)}
 
     provider.async_close()
-    remove_cb.assert_called()
-    assert provider._remove_provider is None
     assert loaded_providers(provider.hass) == []
     assert provider.voice_pipelines == {}
     assert provider.active_ws_connections == {}
@@ -93,11 +77,12 @@ def test_async_close_unregisters_and_clears_state() -> None:
     assert provider.assist_satellites == {}
 
 
-def test_async_close_is_idempotent_when_remove_already_none() -> None:
-    """``async_close`` is safe to call again — the remove callback is None."""
+def test_async_close_is_idempotent() -> None:
+    """``async_close`` is safe to call twice."""
     provider = _make_provider()
-    provider._remove_provider = None
-    provider.async_close()  # no exception
+    provider.async_close()
+    provider.async_close()
+    assert loaded_providers(provider.hass) == []
 
 
 def test_async_close_skips_done_pipeline_tasks() -> None:
@@ -192,25 +177,6 @@ async def test_async_send_system_command_logs_when_no_connection() -> None:
     """A missing connection logs an error and returns without raising."""
     provider = _make_provider()
     await provider.async_send_system_command("ghost", "restart")
-
-
-# ---------- async_is_supported ----------
-
-
-def test_async_is_supported_accepts_habitron_uris_of_its_own_modules() -> None:
-    """The provider supports ``habitron://`` sources of its own hub's modules."""
-    provider = _make_provider()
-    provider.module_by_stream = MagicMock(return_value=MagicMock())
-    assert provider.async_is_supported("habitron://touch_1") is True
-    provider.module_by_stream.assert_called_with("touch_1")
-    assert provider.async_is_supported("rtsp://other") is False
-
-
-def test_async_is_supported_rejects_another_hubs_stream() -> None:
-    """A stream of another hub's module goes to that hub's provider instead."""
-    provider = _make_provider()
-    provider.module_by_stream = MagicMock(return_value=None)
-    assert provider.async_is_supported("habitron://touch_1") is False
 
 
 # ---------- WebRTC offer ----------

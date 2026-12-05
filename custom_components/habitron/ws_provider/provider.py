@@ -8,7 +8,6 @@ the WebSocket command handlers in ``handlers``; both are wired in via
 """
 
 import asyncio
-from collections.abc import Callable
 import logging
 import re
 from typing import TYPE_CHECKING, Any
@@ -19,12 +18,10 @@ from webrtc_models import RTCIceCandidateInit
 
 from homeassistant.components.camera import (
     Camera,
-    CameraWebRTCProvider,
     WebRTCAnswer,
     WebRTCCandidate,
     WebRTCError,
     WebRTCSendMessage,
-    async_register_webrtc_provider,
 )
 from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.core import HomeAssistant, callback
@@ -63,7 +60,7 @@ def _filter_ipv6_candidates(sdp: str) -> str:
     return re.sub(r"a=candidate:.* IP6 .*\r\n", "", sdp)
 
 
-class HabitronWebRTCProvider(CameraWebRTCProvider):
+class HabitronWebRTCProvider:
     """WebRTC and Voice provider that forwards commands to connected Flutter clients."""
 
     def __init__(
@@ -84,12 +81,6 @@ class HabitronWebRTCProvider(CameraWebRTCProvider):
         self.media_players: dict[str, HbtnMediaPlayer] = {}
         self.assist_satellites: dict[str, HbtnAssistSat] = {}
         self.voice_pipelines: dict[str, dict[str, Any]] = {}
-
-        # Register this instance as the WebRTC provider and keep the
-        # cleanup callback so we can detach on entry unload.
-        self._remove_provider: Callable[[], None] | None = (
-            async_register_webrtc_provider(self.hass, self)
-        )
         hass.data.setdefault(DATA_PROVIDERS, []).append(self)
 
     async def async_load_bindings(self) -> None:
@@ -117,15 +108,7 @@ class HabitronWebRTCProvider(CameraWebRTCProvider):
 
     @callback
     def async_close(self) -> None:
-        """Detach the provider and release per-entry state.
-
-        Called from ``async_unload_entry``. Cancels in-flight voice
-        pipeline tasks, clears all session/future maps and unregisters
-        the WebRTC provider so a subsequent reload does not duplicate it.
-        """
-        if self._remove_provider is not None:
-            self._remove_provider()
-            self._remove_provider = None
+        """Detach the provider and release per-entry state."""
         if self in (providers := loaded_providers(self.hass)):
             providers.remove(self)
 
@@ -143,11 +126,6 @@ class HabitronWebRTCProvider(CameraWebRTCProvider):
         self.active_ws_connections.clear()
         self.media_players.clear()
         self.assist_satellites.clear()
-
-    @property
-    def domain(self) -> str:
-        """Return the domain of this provider."""
-        return DOMAIN
 
     @callback
     def async_set_connection(
@@ -231,21 +209,6 @@ class HabitronWebRTCProvider(CameraWebRTCProvider):
 
         # Log success
         _LOGGER.info("Sent %s command to client %s", command, stream_id)
-
-    @callback
-    def async_is_supported(self, stream_source: str) -> bool:
-        """Return True if the stream belongs to a module of this provider's hub.
-
-        Home Assistant hands a camera to the first registered provider that
-        claims it. With a second hub loaded, claiming every ``habitron://``
-        source let the other hub's provider take the offer and answer it with
-        "no client connected".
-        """
-        if not stream_source.startswith("habitron://"):
-            return False
-        return (
-            self.module_by_stream(stream_source.removeprefix("habitron://")) is not None
-        )
 
     async def async_handle_async_webrtc_offer(
         self,
