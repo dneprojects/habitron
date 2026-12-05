@@ -1,158 +1,230 @@
-"""Tests for the Habitron button platform (habitron_client v2 model)."""
+"""Tests for the Habitron button platform."""
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
-from habitron_client import HbtnCommand, Logic, Module, Router, SmartController
+from habitron_client import HabitronError
+import pytest
 
-from custom_components.habitron.button import (
-    CollCmdButton,
-    CountDownButton,
-    CountUpButton,
-    DirCmdButton,
-    RebootHubButton,
-    ResetChannelPowerButton,
-    RestartAllButton,
-    RestartButton,
-    RestartFwdTableButton,
-    RestartHubButton,
-    SpeechButton,
-    VisCmdButton,
-    async_setup_entry,
+from custom_components.habitron.const import DOMAIN
+from homeassistant.components.button import (
+    DOMAIN as BUTTON_DOMAIN,
+    SERVICE_PRESS,
+    ButtonDeviceClass,
+)
+from homeassistant.const import (
+    ATTR_DEVICE_CLASS,
+    ATTR_ENTITY_ID,
+    ATTR_FRIENDLY_NAME,
+    STATE_UNAVAILABLE,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+
+from .actuator_models import (
+    ROUTER_UID,
+    TOUCH_ADDR,
+    TOUCH_STREAM,
+    TOUCH_UID,
+    RealSetup,
+    entity_id_of,
+    router_with,
+    touch_controller,
+)
+from .const import MOCK_UID
+
+SPEECH_UID = f"{TOUCH_UID}_activate_voice_input"
 
 
-def _hub_coord() -> MagicMock:
-    coordinator = MagicMock()
-    coordinator.uid = "HUB-1"
-    coordinator.client = AsyncMock()
-    coordinator.restart = AsyncMock()
-    coordinator.reboot = AsyncMock()
-    coordinator.router = Router(uid="ROUTER-1")
-    coordinator.ws_provider = None
-    return coordinator
+async def _press(hass: HomeAssistant, unique_id: str) -> None:
+    await hass.services.async_call(
+        BUTTON_DOMAIN,
+        SERVICE_PRESS,
+        {ATTR_ENTITY_ID: entity_id_of(hass, BUTTON_DOMAIN, unique_id)},
+        blocking=True,
+    )
 
 
-def _module() -> Module:
-    return Module(uid="MOD-1", addr=5, typ=b"\x01\x02", name="SC")
+@pytest.mark.parametrize(
+    ("unique_id", "method", "args"),
+    [
+        pytest.param(
+            f"{MOCK_UID}_collective_command_1", "call_coll_command", (1,), id="coll"
+        ),
+        pytest.param(
+            f"{TOUCH_UID}_direct_command_2",
+            "call_dir_command",
+            (TOUCH_ADDR, 2),
+            id="direct",
+        ),
+        pytest.param(
+            f"{TOUCH_UID}_vis_command_258",
+            "call_vis_command",
+            (TOUCH_ADDR, 258),
+            id="visu",
+        ),
+        pytest.param(
+            f"{TOUCH_UID}_counter_up_1",
+            "inc_dec_counter",
+            (TOUCH_ADDR, 1, 1),
+            id="count up",
+        ),
+        pytest.param(
+            f"{TOUCH_UID}_counter_down_1",
+            "inc_dec_counter",
+            (TOUCH_ADDR, 1, 2),
+            id="count down",
+        ),
+        pytest.param(
+            f"{TOUCH_UID}_restart", "module_restart", (TOUCH_ADDR,), id="module"
+        ),
+        pytest.param(f"{ROUTER_UID}_restart", "module_restart", (0,), id="router"),
+        pytest.param(
+            f"{ROUTER_UID}_restart_all_modules",
+            "module_restart",
+            (0xFF,),
+            id="all modules",
+        ),
+        pytest.param(
+            f"{ROUTER_UID}_restart_forward_table",
+            "restart_fwd_tbl",
+            (),
+            id="forward table",
+        ),
+        pytest.param(
+            f"{ROUTER_UID}_power_cycle_3", "power_cycle_channel", (3,), id="channel"
+        ),
+        pytest.param(f"{MOCK_UID}_restart", "hub_restart", (), id="hub restart"),
+        pytest.param(f"{MOCK_UID}_reboot", "hub_reboot", (), id="hub reboot"),
+    ],
+)
+async def test_button_commands(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    unique_id: str,
+    method: str,
+    args: tuple[int, ...],
+) -> None:
+    """Each button sends its bus command."""
+    _entry, client = await real_setup(router_with(touch_controller()))
+
+    await _press(hass, unique_id)
+    getattr(client, method).assert_awaited_once_with(*args)
 
 
-async def test_coll_cmd_button() -> None:
-    """A collective command button calls the router collective command."""
-    coordinator = _hub_coord()
-    entity = CollCmdButton(HbtnCommand(name="All off", nmbr=5), coordinator)
-    assert entity.unique_id == "HUB-1_collective_command_5"
-    await entity.async_press()
-    coordinator.client.call_coll_command.assert_awaited_with(5)
+@pytest.mark.parametrize(
+    ("unique_id", "name", "device_class"),
+    [
+        pytest.param(
+            f"{MOCK_UID}_collective_command_1", "Router Cmd 1: All off", None, id="coll"
+        ),
+        pytest.param(
+            f"{TOUCH_UID}_vis_command_258", "Touch VisCmd 1/2: Visu", None, id="visu"
+        ),
+        pytest.param(
+            f"{TOUCH_UID}_counter_up_1", "Touch Count up 1: Counter", None, id="count"
+        ),
+        pytest.param(
+            f"{ROUTER_UID}_power_cycle_3",
+            "Router Power cycle router channel 3",
+            None,
+            id="channel",
+        ),
+        pytest.param(
+            f"{TOUCH_UID}_restart",
+            "Touch Reset",
+            ButtonDeviceClass.RESTART,
+            id="module reset",
+        ),
+        pytest.param(
+            f"{ROUTER_UID}_restart_all_modules",
+            "Router Reset all modules",
+            ButtonDeviceClass.RESTART,
+            id="all modules",
+        ),
+    ],
+)
+async def test_button_names_and_classes(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    unique_id: str,
+    name: str,
+    device_class: ButtonDeviceClass | None,
+) -> None:
+    """Buttons carry translated names; restarts are restart buttons."""
+    await real_setup(router_with(touch_controller()))
+
+    state = hass.states.get(entity_id_of(hass, BUTTON_DOMAIN, unique_id))
+    assert state.attributes[ATTR_FRIENDLY_NAME] == name
+    assert state.attributes.get(ATTR_DEVICE_CLASS) == device_class
 
 
-async def test_dir_cmd_button() -> None:
-    """A direct command button targets the module address."""
-    coordinator = _hub_coord()
-    entity = DirCmdButton(HbtnCommand(name="Scene", nmbr=2), _module(), coordinator)
-    assert entity.unique_id == "MOD-1_direct_command_2"
-    await entity.async_press()
-    coordinator.client.call_dir_command.assert_awaited_with(5, 2)
+async def test_button_error_is_translated(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A refused command raises a translated error."""
+    _entry, client = await real_setup(router_with(touch_controller()))
+    client.module_restart.side_effect = HabitronError("no answer")
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _press(hass, f"{TOUCH_UID}_restart")
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "command_failed"
 
 
-async def test_vis_cmd_button() -> None:
-    """A visualization command button decodes hi/lo and targets the module."""
-    coordinator = _hub_coord()
-    entity = VisCmdButton(HbtnCommand(name="Vis", nmbr=258), _module(), coordinator)
-    assert entity._attr_name == "VisCmd 1/2: Vis"
-    await entity.async_press()
-    coordinator.client.call_vis_command.assert_awaited_with(5, 258)
+async def test_buttons_follow_hub_availability(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """Buttons are unavailable while the hub does not answer."""
+    entry, _client = await real_setup(router_with(touch_controller()))
+
+    entry.runtime_data.last_update_success = False
+    entry.runtime_data.async_update_listeners()
+    state = hass.states.get(entity_id_of(hass, BUTTON_DOMAIN, f"{MOCK_UID}_reboot"))
+    assert state.state == STATE_UNAVAILABLE
 
 
-async def test_restart_button_module_and_router() -> None:
-    """Restart targets the module (raddr) or the router (0)."""
-    coordinator = _hub_coord()
-    mod_btn = RestartButton(_module(), coordinator)
-    await mod_btn.async_press()
-    coordinator.client.module_restart.assert_awaited_with(5)
-    rt_btn = RestartButton(coordinator.router, coordinator)
-    await rt_btn.async_press()
-    coordinator.client.module_restart.assert_awaited_with(0)
+async def test_speech_button_sends_activate(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """The speech button asks the panel's client to listen."""
+    entry, _client = await real_setup(router_with(touch_controller()))
+    provider = entry.runtime_data.ws_provider
+    connection = MagicMock()
+    satellite = MagicMock(recognition_disabled=False, entity_id="assist_satellite.x")
+    provider.active_ws_connections[TOUCH_STREAM] = connection
+    provider.assist_satellites[TOUCH_STREAM] = satellite
 
-
-async def test_count_up_down_buttons() -> None:
-    """Counter buttons increment (1) / decrement (2) the counter."""
-    coordinator = _hub_coord()
-    logic = Logic(name="Cnt", nmbr=0, idx=0, type=5)
-    up = CountUpButton(logic, _module(), coordinator)
-    await up.async_press()
-    coordinator.client.inc_dec_counter.assert_awaited_with(5, 1, 1)
-    down = CountDownButton(logic, _module(), coordinator)
-    await down.async_press()
-    coordinator.client.inc_dec_counter.assert_awaited_with(5, 1, 2)
-
-
-async def test_router_restart_buttons() -> None:
-    """Router/hub maintenance buttons call the right commands."""
-    coordinator = _hub_coord()
-    await RestartFwdTableButton(coordinator.router, coordinator).async_press()
-    coordinator.client.restart_fwd_tbl.assert_awaited()
-    await RestartAllButton(coordinator.router, coordinator).async_press()
-    coordinator.client.module_restart.assert_awaited_with(0xFF)
-    await RestartHubButton(coordinator).async_press()
-    coordinator.restart.assert_awaited_with()
-    await RebootHubButton(coordinator).async_press()
-    coordinator.reboot.assert_awaited()
-
-
-async def test_power_cycle_button() -> None:
-    """The power-cycle button cycles the given router channel."""
-    coordinator = _hub_coord()
-    entity = ResetChannelPowerButton(coordinator.router, coordinator, 3)
-    assert entity.unique_id == "ROUTER-1_power_cycle_3"
-    await entity.async_press()
-    coordinator.client.power_cycle_channel.assert_awaited_with(3)
-
-
-async def test_speech_button_sends_activate() -> None:
-    """The speech button sends a voice-activate request over the websocket."""
-    coordinator = _hub_coord()
-    ws_connection = MagicMock()
-    satellite = MagicMock()
-    satellite.recognition_disabled = False
-    satellite.entity_id = "assist_satellite.touch"
-    provider = MagicMock()
-    provider.active_ws_connections = {"touch_1": ws_connection}
-    provider.assist_satellites = {"touch_1": satellite}
-    coordinator.ws_provider = provider
-
-    module = SmartController(uid="MOD-T", addr=4, typ=b"\x01\x04", name="Touch")
-    module.stream_name = "touch_1"
-    entity = SpeechButton(module, coordinator)
-    await entity.async_press()
-    ws_connection.send_message.assert_called_with(
+    await _press(hass, SPEECH_UID)
+    connection.send_message.assert_called_once_with(
         {
             "type": "habitron/voice_activate_request",
-            "payload": {"entity_id": "assist_satellite.touch"},
+            "payload": {"entity_id": "assist_satellite.x"},
         }
     )
 
 
-async def test_async_setup_entry_emits_buttons(hass: HomeAssistant) -> None:
-    """Setup emits module + router + hub maintenance buttons."""
-    module = _module()
-    module.dir_commands = [HbtnCommand(name="Scene", nmbr=1)]
-    module.vis_commands = [HbtnCommand(name="Vis", nmbr=2)]
-    module.logic = [Logic(name="Cnt", nmbr=0, idx=0, type=5)]
-    router = Router(uid="ROUTER-1")
-    router.modules = [module]
-    router.coll_commands = [HbtnCommand(name="All off", nmbr=5)]
-    coordinator = _hub_coord()
-    coordinator.router = router
-    entry = MagicMock()
-    entry.runtime_data = coordinator
+@pytest.mark.parametrize(
+    ("client_stream", "disabled", "key"),
+    [
+        pytest.param("other_5", False, "voice_no_client", id="no client"),
+        pytest.param(TOUCH_STREAM, True, "voice_disabled", id="recognition disabled"),
+    ],
+)
+async def test_speech_button_refuses_visibly(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    client_stream: str,
+    disabled: bool,
+    key: str,
+) -> None:
+    """A voice request that cannot be made raises instead of passing silently."""
+    entry, _client = await real_setup(router_with(touch_controller()))
+    provider = entry.runtime_data.ws_provider
+    connection = MagicMock()
+    provider.active_ws_connections[client_stream] = connection
+    provider.assist_satellites[TOUCH_STREAM] = MagicMock(recognition_disabled=disabled)
 
-    added: list = []
-    await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
-
-    assert any(isinstance(e, DirCmdButton) for e in added)
-    assert any(isinstance(e, VisCmdButton) for e in added)
-    assert any(isinstance(e, CountUpButton) for e in added)
-    assert any(isinstance(e, CollCmdButton) for e in added)
-    assert any(isinstance(e, RestartHubButton) for e in added)
-    assert any(isinstance(e, ResetChannelPowerButton) for e in added)
+    with pytest.raises(HomeAssistantError) as err:
+        await _press(hass, SPEECH_UID)
+    assert err.value.translation_key == key
+    connection.send_message.assert_not_called()

@@ -1,286 +1,254 @@
-"""Tests for the Habitron cover platform (habitron_client v2 model)."""
+"""Tests for the Habitron cover platform."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from datetime import timedelta
 
-from habitron_client import Area, Cover, Module, Output, Router
+from habitron_client import Cover, HabitronError, SmartController
+import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 
-from custom_components.habitron.cover import HbtnBlind, HbtnShutter, async_setup_entry
 from homeassistant.components.cover import (
+    ATTR_CURRENT_POSITION,
+    ATTR_CURRENT_TILT_POSITION,
     ATTR_POSITION,
     ATTR_TILT_POSITION,
-    CoverDeviceClass,
+    DOMAIN as COVER_DOMAIN,
+    SERVICE_CLOSE_COVER,
+    SERVICE_CLOSE_COVER_TILT,
+    SERVICE_OPEN_COVER,
+    SERVICE_OPEN_COVER_TILT,
+    SERVICE_SET_COVER_POSITION,
+    SERVICE_SET_COVER_TILT_POSITION,
+    SERVICE_STOP_COVER,
+    CoverState,
 )
+from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
-from .conftest import class_attr
+from .actuator_models import (
+    TOUCH_ADDR,
+    TOUCH_UID,
+    RealSetup,
+    entity_id_of,
+    router_with,
+    touch_controller,
+)
+
+COVER_UID = f"{TOUCH_UID}_cover_0"
 
 
-def _coord(autostop: int | None = 5) -> MagicMock:
-    """Build a mock coordinator with client stubs and the autostop delay."""
-    coord = MagicMock()
-    coord.client = AsyncMock()
-    coord.router.cover_autostop_del = autostop
-    coord.client.set_output = AsyncMock()
-    coord.client.set_shutterpos = AsyncMock()
-    coord.client.set_blindtilt = AsyncMock()
-    return coord
-
-
-def _module(typ: bytes = b"\x0a\x01", **kwargs) -> Module:
-    """Build a Smart Out module with two outputs backing one cover."""
-    module = Module(uid="MOD-1", addr=5, typ=typ, name="Mod", **kwargs)
-    if not module.outputs:
-        module.outputs = [Output(name="o", nmbr=i, type=-10) for i in range(2)]
+def _blind_controller() -> SmartController:
+    module = touch_controller()
+    module.covers = [Cover(name="Blind", nmbr=0, type=2, position=60, tilt=30)]
     return module
 
 
-def _shutter(cover: Cover | None = None, module: Module | None = None) -> HbtnShutter:
-    """Build a ready-to-test HbtnShutter with a stubbed hass."""
-    cover = cover or Cover(name="Sh", nmbr=0, type=1, position=0)
-    entity = HbtnShutter(cover, module or _module(), _coord(), 0)
-    entity.hass = MagicMock()
-    entity.async_write_ha_state = MagicMock()
-    return entity
+@pytest.mark.parametrize(
+    ("bus_position", "state", "position"),
+    [
+        pytest.param(0, CoverState.OPEN, 100, id="open"),
+        pytest.param(100, CoverState.CLOSED, 0, id="closed"),
+        pytest.param(40, CoverState.OPEN, 60, id="part open"),
+    ],
+)
+async def test_cover_state_known_at_startup(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    bus_position: int,
+    state: CoverState,
+    position: int,
+) -> None:
+    """The cover shows its bus position right after setup."""
+    module = touch_controller()
+    module.covers[0].position = bus_position
+    await real_setup(router_with(module))
+
+    cover = hass.states.get(entity_id_of(hass, COVER_DOMAIN, COVER_UID))
+    assert cover.state == state
+    assert cover.attributes[ATTR_CURRENT_POSITION] == position
 
 
-def test_cover_device_classes() -> None:
-    """Shutter is a SHUTTER device, Blind a BLIND."""
-    assert class_attr(HbtnShutter, "_attr_device_class") is CoverDeviceClass.SHUTTER
-    assert class_attr(HbtnBlind, "_attr_device_class") is CoverDeviceClass.BLIND
+@pytest.mark.parametrize(
+    ("output", "state"),
+    [
+        pytest.param(0, CoverState.OPENING, id="up output"),
+        pytest.param(1, CoverState.CLOSING, id="down output"),
+    ],
+)
+async def test_cover_follows_pushed_motor_outputs(
+    hass: HomeAssistant, real_setup: RealSetup, output: int, state: CoverState
+) -> None:
+    """A motor output pushed on reaches the state as opening/closing."""
+    module = touch_controller()
+    module.covers[0].position = 50
+    module.covers[0].type = 1
+    await real_setup(router_with(module))
+
+    module.outputs[output].is_on = True
+    module.outputs[output].notify()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id_of(hass, COVER_DOMAIN, COVER_UID)).state == state
 
 
-def test_shutter_unique_id_and_position() -> None:
-    """Position is reported inverted (100 - bus value)."""
-    cover = Cover(name="Sh", nmbr=0, type=1, position=30)
-    entity = _shutter(cover)
-    assert entity.unique_id == "MOD-1_cover_0"
-    assert entity.current_cover_position == 70
-
-
-def test_shutter_empty_name_disabled() -> None:
-    """An empty cover name disables the entity by default."""
-    entity = _shutter(Cover(name=" ", nmbr=0, type=1, position=0))
-    assert entity._attr_entity_registry_enabled_default is False
-
-
-def test_shutter_polarity_swaps_outputs() -> None:
-    """A negative polarity swaps the up/down backing outputs."""
-    pos = _shutter(Cover(name="Sh", nmbr=0, type=1, position=0))
-    assert (pos._out_up, pos._out_down) == (0, 1)
-    neg = _shutter(Cover(name="Sh", nmbr=0, type=-1, position=0))
-    assert (neg._out_up, neg._out_down) == (1, 0)
-
-
-async def test_shutter_open_close_stop() -> None:
-    """Open/close/stop drive the matching backing outputs."""
-    entity = _shutter()
-    await entity.async_open_cover()
-    entity.coordinator.client.set_output.assert_awaited_with(5, 1, 1)
-    assert entity.is_opening is True
-    await entity.async_close_cover()
-    entity.coordinator.client.set_output.assert_awaited_with(5, 2, 1)
-    assert entity.is_closing is True
-    await entity.async_stop_cover()
-    assert entity._moving == 0
-
-
-async def test_shutter_set_position_calls_shutterpos() -> None:
-    """Setting a position forwards the inverted target to the bus."""
-    entity = _shutter(Cover(name="Sh", nmbr=0, type=1, position=0))  # at 100
-    await entity.async_set_cover_position(**{ATTR_POSITION: 40})
-    entity.coordinator.client.set_shutterpos.assert_awaited_with(5, 1, 60)
-
-
-async def test_shutter_set_position_smart_controller_remap() -> None:
-    """On a Smart Controller cover indexes 1..2 remap to 4..5."""
-    module = _module(typ=b"\x01\x02")
-    module.mod_type = "Smart Controller XL-2"
-    module.outputs = [Output(name="o", nmbr=i, type=-10) for i in range(4)]
-    cover = Cover(name="Sh", nmbr=0, type=1, position=0)
-    entity = HbtnShutter(cover, module, _coord(), 0)
-    entity.hass = MagicMock()
-    await entity.async_set_cover_position(**{ATTR_POSITION: 40})
-    # sh_nmbr = 1 -> -2 -> +5 = 4
-    entity.coordinator.client.set_shutterpos.assert_awaited_with(5, 4, 60)
-
-
-def test_shutter_moving_from_outputs() -> None:
-    """Moving state derives from the backing outputs' on/off state."""
-    module = _module()
-    entity = _shutter(Cover(name="Sh", nmbr=0, type=1, position=50), module)
-    module.outputs[0].is_on = True
-    entity._handle_coordinator_update()
-    assert entity._moving == 1
-    module.outputs[0].is_on = False
-    module.outputs[1].is_on = True
-    entity._handle_coordinator_update()
-    assert entity._moving == -1
-
-
-def test_shutter_schedules_stop_at_endpoint() -> None:
-    """Reaching the top while moving up schedules a delayed stop."""
-    module = _module()
-    cover = Cover(name="Sh", nmbr=0, type=1, position=0)  # -> position 100
-    entity = _shutter(cover, module)
-    module.outputs[0].is_on = True  # moving up
-    entity._handle_coordinator_update()
-    entity.hass.async_create_task.assert_called()
-
-
-def test_shutter_schedules_stop_without_delay() -> None:
-    """A delay of 0 is a valid setting, not a disabled switch-off."""
-    module = _module()
-    entity = HbtnShutter(
-        Cover(name="Sh", nmbr=0, type=1, position=0), module, _coord(autostop=0), 0
-    )
-    entity.hass = MagicMock()
-    entity.async_write_ha_state = MagicMock()
-    module.outputs[0].is_on = True  # moving up
-    entity._handle_coordinator_update()
-    entity.hass.async_create_task.assert_called()
-
-
-def test_shutter_autostop_disabled_schedules_nothing() -> None:
-    """The router can switch the automatic stop off (255 on the bus -> None)."""
-    module = _module()
-    entity = HbtnShutter(
-        Cover(name="Sh", nmbr=0, type=1, position=0), module, _coord(autostop=None), 0
-    )
-    entity.hass = MagicMock()
-    entity.async_write_ha_state = MagicMock()
-    module.outputs[0].is_on = True  # moving up, at the endpoint
-    entity._handle_coordinator_update()
-    entity.hass.async_create_task.assert_not_called()
-
-
-def test_blind_autostop_disabled_schedules_nothing() -> None:
-    """The blind subclass honours the disabled switch-off just as well."""
-    module = _module(typ=b"\x0a\x1e")
-    module.covers = [Cover(name="Bl", nmbr=0, type=2, position=0, tilt=0)]
-    entity = HbtnBlind(module.covers[0], module, _coord(autostop=None), 0)
-    entity.hass = MagicMock()
-    entity.async_write_ha_state = MagicMock()
-    module.outputs[0].is_on = True
-    entity._handle_coordinator_update()
-    entity.hass.async_create_task.assert_not_called()
-
-
-async def test_stop_cover_after_delay_resets_moving() -> None:
-    """The delayed stop writes 0 to the active channel and resets moving."""
-    entity = _shutter()
-    entity._moving = 1
-    with patch("custom_components.habitron.cover.asyncio.sleep", new=AsyncMock()):
-        await entity._stop_cover_after_delay(0)
-    entity.coordinator.client.set_output.assert_awaited_with(5, 1, 0)
-    assert entity._moving == 0
-
-
-async def test_shutter_listener_lifecycle() -> None:
-    """The entity subscribes/unsubscribes the cover listener."""
-    cover = Cover(name="Sh", nmbr=0, type=1, position=0)
-    entity = HbtnShutter(cover, _module(), _coord(), 0)
-    with (
-        patch(
-            "homeassistant.helpers.update_coordinator."
-            "CoordinatorEntity.async_added_to_hass",
-            new=AsyncMock(),
+@pytest.mark.parametrize(
+    ("service", "data", "method", "args"),
+    [
+        pytest.param(SERVICE_OPEN_COVER, {}, "set_output", (TOUCH_ADDR, 1, True)),
+        pytest.param(SERVICE_CLOSE_COVER, {}, "set_output", (TOUCH_ADDR, 2, True)),
+        pytest.param(
+            SERVICE_SET_COVER_POSITION,
+            {ATTR_POSITION: 30},
+            "set_shutterpos",
+            # Controller shutter 1 is addressed as 4.
+            (TOUCH_ADDR, 4, 70),
         ),
-    ):
-        await entity.async_added_to_hass()
-        assert len(cover._listeners) == 1
-        entity._call_on_remove_callbacks()
-        assert len(cover._listeners) == 0
+    ],
+)
+async def test_cover_commands(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    service: str,
+    data: dict[str, int],
+    method: str,
+    args: tuple[int, ...],
+) -> None:
+    """Cover actions send their bus commands."""
+    module = touch_controller()
+    module.covers[0].position = 50
+    _entry, client = await real_setup(router_with(module))
 
-
-# ---------------------------------------------------------------------------
-# HbtnBlind (tilt)
-# ---------------------------------------------------------------------------
-
-
-def test_blind_tilt_position() -> None:
-    """Blind tilt position is reported inverted from the cover tilt."""
-    module = _module()
-    cover = Cover(name="Bl", nmbr=0, type=2, position=0, tilt=30)
-    module.covers = [cover]
-    entity = HbtnBlind(cover, module, _coord(), 0)
-    entity.hass = MagicMock()
-    entity.async_write_ha_state = MagicMock()
-    entity._handle_coordinator_update()
-    assert entity.current_cover_tilt_position == 70
-
-
-async def test_blind_set_tilt_calls_blindtilt() -> None:
-    """Setting a tilt forwards the inverted target to the bus."""
-    module = _module()
-    cover = Cover(name="Bl", nmbr=0, type=2, position=0, tilt=0)
-    module.covers = [cover]
-    entity = HbtnBlind(cover, module, _coord(), 0)
-    entity.hass = MagicMock()
-    await entity.async_set_cover_tilt_position(**{ATTR_TILT_POSITION: 40})
-    entity.coordinator.client.set_blindtilt.assert_awaited_with(5, 1, 60)
-
-
-async def test_blind_open_close_tilt() -> None:
-    """Open/close tilt emit the 0 / 100 extremes."""
-    module = _module()
-    cover = Cover(name="Bl", nmbr=0, type=2, position=0, tilt=0)
-    module.covers = [cover]
-    entity = HbtnBlind(cover, module, _coord(), 0)
-    entity.hass = MagicMock()
-    await entity.async_open_cover_tilt()
-    entity.coordinator.client.set_blindtilt.assert_awaited_with(5, 1, 0)
-    await entity.async_close_cover_tilt()
-    entity.coordinator.client.set_blindtilt.assert_awaited_with(5, 1, 100)
-
-
-# ---------------------------------------------------------------------------
-# async_setup_entry
-# ---------------------------------------------------------------------------
-
-
-def _entry_for(router: Router) -> MagicMock:
-    entry = MagicMock()
-    entry.runtime_data.router = router
-    entry.runtime_data.coordinator = _coord()
-    return entry
-
-
-async def test_async_setup_entry_builds_shutter_and_blind(hass: HomeAssistant) -> None:
-    """async_setup_entry emits one Shutter + one Blind based on cover types."""
-    module = _module()
-    module.covers = [
-        Cover(name="Sh", nmbr=0, type=1, position=0),
-        Cover(name="Bl", nmbr=1, type=2, position=0),
-    ]
-    router = Router(uid="ROUTER-1")
-    router.modules = [module]
-    router.areas = [Area(nmbr=0, name="House")]
-    entry = _entry_for(router)
-
-    added: list = []
-    with patch("custom_components.habitron.cover.er.async_get") as mock_get:
-        mock_get.return_value.async_get_entity_id = MagicMock(return_value=None)
-        await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
-
-    assert any(
-        isinstance(e, HbtnShutter) and not isinstance(e, HbtnBlind) for e in added
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        service,
+        {ATTR_ENTITY_ID: entity_id_of(hass, COVER_DOMAIN, COVER_UID), **data},
+        blocking=True,
     )
-    assert any(isinstance(e, HbtnBlind) for e in added)
+    getattr(client, method).assert_awaited_once_with(*args)
 
 
-async def test_async_setup_entry_assigns_external_area(hass: HomeAssistant) -> None:
-    """A cover in a known non-module area is moved into that HA area."""
-    module = _module(typ=b"\x00\x00")
-    module.covers = [Cover(name="Sh", nmbr=0, type=1, position=0, area=5)]
-    router = Router(uid="ROUTER-1")
-    router.modules = [module]
-    router.areas = [Area(nmbr=5, name="Living Room")]
-    entry = _entry_for(router)
+async def test_cover_stop_switches_both_outputs_off(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """Stop releases both motor outputs."""
+    _entry, client = await real_setup(router_with(touch_controller()))
 
-    captured: list = []
-    with patch("custom_components.habitron.cover.er.async_get") as mock_get:
-        mock_get.return_value = MagicMock()
-        await async_setup_entry(hass, entry, captured.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        SERVICE_STOP_COVER,
+        {ATTR_ENTITY_ID: entity_id_of(hass, COVER_DOMAIN, COVER_UID)},
+        blocking=True,
+    )
+    assert [call.args for call in client.set_output.await_args_list] == [
+        (TOUCH_ADDR, 1, False),
+        (TOUCH_ADDR, 2, False),
+    ]
 
-    cover = next(e for e in captured if e.unique_id.endswith("_cover_0"))
-    assert cover._initial_area_id == "living_room"
+
+async def test_negative_polarity_swaps_outputs(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A negative cover type drives the motor outputs the other way round."""
+    module = touch_controller()
+    module.covers[0].type = -1
+    _entry, client = await real_setup(router_with(module))
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        SERVICE_OPEN_COVER,
+        {ATTR_ENTITY_ID: entity_id_of(hass, COVER_DOMAIN, COVER_UID)},
+        blocking=True,
+    )
+    client.set_output.assert_awaited_once_with(TOUCH_ADDR, 2, True)
+
+
+async def test_cover_command_error_is_translated(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A failing bus command surfaces as a translated error."""
+    _entry, client = await real_setup(router_with(touch_controller()))
+    client.set_output.side_effect = HabitronError("no answer")
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            COVER_DOMAIN,
+            SERVICE_OPEN_COVER,
+            {ATTR_ENTITY_ID: entity_id_of(hass, COVER_DOMAIN, COVER_UID)},
+            blocking=True,
+        )
+    assert err.value.translation_key == "command_failed"
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["stops", "stop is refused"])
+async def test_motor_running_at_end_position_is_stopped(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    caplog: pytest.LogCaptureFixture,
+    fails: bool,
+) -> None:
+    """An up motor still on at the open end is switched off after the delay."""
+    module = touch_controller()
+    _entry, client = await real_setup(router_with(module, cover_autostop_del=2))
+    if fails:
+        client.set_output.side_effect = HabitronError("no answer")
+
+    module.outputs[0].is_on = True
+    module.outputs[0].notify()
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=3))
+    await hass.async_block_till_done()
+
+    client.set_output.assert_awaited_once_with(TOUCH_ADDR, 1, False)
+    assert ("Could not stop cover" in caplog.text) is fails
+
+
+async def test_disabled_autostop_leaves_motor_running(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """With the router's automatic switch-off disabled nothing is sent."""
+    module = touch_controller()
+    _entry, client = await real_setup(router_with(module, cover_autostop_del=None))
+
+    module.outputs[0].is_on = True
+    module.outputs[0].notify()
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=10))
+    await hass.async_block_till_done()
+
+    client.set_output.assert_not_awaited()
+
+
+async def test_blind_reports_tilt(hass: HomeAssistant, real_setup: RealSetup) -> None:
+    """A blind reports its tilt with HA's 100 = open."""
+    await real_setup(router_with(_blind_controller()))
+    state = hass.states.get(entity_id_of(hass, COVER_DOMAIN, COVER_UID))
+    assert state.attributes[ATTR_CURRENT_TILT_POSITION] == 70
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "bus_value"),
+    [
+        pytest.param(
+            SERVICE_SET_COVER_TILT_POSITION, {ATTR_TILT_POSITION: 25}, 75, id="set"
+        ),
+        pytest.param(SERVICE_OPEN_COVER_TILT, {}, 0, id="open"),
+        pytest.param(SERVICE_CLOSE_COVER_TILT, {}, 100, id="close"),
+    ],
+)
+async def test_blind_tilt_commands(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    service: str,
+    data: dict[str, int],
+    bus_value: int,
+) -> None:
+    """Tilt actions send the bus tilt, where 0 = open."""
+    _entry, client = await real_setup(router_with(_blind_controller()))
+
+    await hass.services.async_call(
+        COVER_DOMAIN,
+        service,
+        {ATTR_ENTITY_ID: entity_id_of(hass, COVER_DOMAIN, COVER_UID), **data},
+        blocking=True,
+    )
+    client.set_blindtilt.assert_awaited_once_with(TOUCH_ADDR, 4, bus_value)

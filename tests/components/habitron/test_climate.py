@@ -1,131 +1,193 @@
-"""Tests for the Habitron climate platform (habitron_client v2 model)."""
+"""Tests for the Habitron climate platform."""
 
-from unittest.mock import AsyncMock, MagicMock
+from habitron_client import HabitronError
+import pytest
 
-from habitron_client import Module, Router, Sensor, SetValue
-
-from custom_components.habitron.climate import HbtnClimate, async_setup_entry
-from homeassistant.components.climate import HVACAction, HVACMode
-from homeassistant.const import ATTR_TEMPERATURE
+from homeassistant.components.climate import (
+    ATTR_CURRENT_HUMIDITY,
+    ATTR_CURRENT_TEMPERATURE,
+    ATTR_HVAC_ACTION,
+    ATTR_HVAC_MODE,
+    DOMAIN as CLIMATE_DOMAIN,
+    SERVICE_SET_HVAC_MODE,
+    SERVICE_SET_TEMPERATURE,
+    SERVICE_TURN_OFF,
+    HVACMode,
+)
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+
+from .actuator_models import (
+    TOUCH_ADDR,
+    TOUCH_UID,
+    RealSetup,
+    entity_id_of,
+    router_with,
+    touch_controller,
+)
+
+CLIMATE_UID = f"{TOUCH_UID}_climate"
+CLIMATE2_UID = f"{TOUCH_UID}_climate_2"
 
 
-def _coord() -> MagicMock:
-    coord = MagicMock()
-    coord.client = AsyncMock()
-    coord.client.set_setpoint = AsyncMock()
-    coord.client.set_climate_mode = AsyncMock()
-    coord.async_request_refresh = AsyncMock()
-    coord.async_add_listener = MagicMock(return_value=lambda: None)
-    return coord
+async def test_climate_state(hass: HomeAssistant, real_setup: RealSetup) -> None:
+    """The climate entity shows readings, setpoint and mode from the bus."""
+    await real_setup(router_with(touch_controller()))
+
+    state = hass.states.get(entity_id_of(hass, CLIMATE_DOMAIN, CLIMATE_UID))
+    assert state.state == HVACMode.HEAT
+    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 21.0
+    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ATTR_CURRENT_HUMIDITY] == 45
+    assert state.attributes[ATTR_FRIENDLY_NAME] == "Touch Climate"
+    # The bus reports no valve or relay state, so no action is guessed.
+    assert ATTR_HVAC_ACTION not in state.attributes
 
 
-def _module(
-    *, climate_settings: int = 1, room: float = 20.0, target: float = 22.0, **kwargs
-) -> Module:
-    """Build a Smart Controller module with climate sensors/setvalues."""
-    module = Module(
-        uid="MOD-1",
-        addr=5,
-        typ=b"\x01\x02",
-        name="SC",
-        mod_type="Smart Controller XL-2",
-        climate_settings=climate_settings,
-        **kwargs,
-    )
-    module.sensors = [
-        Sensor(name="Movement", nmbr=0, type=2, value=0),
-        Sensor(name="Temperature", nmbr=1, type=2, value=room),
-        Sensor(name="Temperature ext.", nmbr=2, type=2, value=room),
-        Sensor(name="Humidity", nmbr=3, type=2, value=45),
-    ]
-    module.setvalues = [
-        SetValue(name="Set temperature", nmbr=0, type=2, value=target),
-        SetValue(name="Set temperature 2", nmbr=1, type=2, value=target),
-    ]
-    return module
-
-
-def test_climate_unique_id_and_readings() -> None:
-    """The climate entity exposes a unique id and reads temp/target/humidity."""
-    entity = HbtnClimate(_module(room=19.0, target=23.0), _coord(), 0)
-    assert entity.unique_id == "MOD-1_climate"
-    assert entity.native_current_temperature == 19.0
-    assert entity.native_target_temperature == 23.0
-    assert entity.current_humidity == 45
-
-
-def test_climate_second_unit_unique_id() -> None:
-    """The second controller climate gets a distinct unique id."""
-    entity = HbtnClimate(_module(), _coord(), 1)
-    assert entity.unique_id == "MOD-1_climate_2"
-
-
-def test_climate_hvac_mode_mapping() -> None:
-    """climate_settings maps to the HA HVAC mode."""
-    assert (
-        HbtnClimate(_module(climate_settings=1), _coord(), 0).hvac_mode is HVACMode.HEAT
-    )
-    assert (
-        HbtnClimate(_module(climate_settings=2), _coord(), 0).hvac_mode is HVACMode.COOL
-    )
-    assert (
-        HbtnClimate(_module(climate_settings=4), _coord(), 0).hvac_mode is HVACMode.OFF
-    )
-
-
-def test_climate_hvac_action_heating() -> None:
-    """Below target in HEAT mode reports HEATING."""
-    entity = HbtnClimate(
-        _module(climate_settings=1, room=18.0, target=22.0), _coord(), 0
-    )
-    assert entity.hvac_action is HVACAction.HEATING
-
-
-def test_climate_hvac_action_off() -> None:
-    """OFF mode reports the OFF action."""
-    entity = HbtnClimate(_module(climate_settings=4), _coord(), 0)
-    assert entity.hvac_action is HVACAction.OFF
-
-
-def test_climate_second_unit_enabled_default_follows_ctl12() -> None:
-    """Unit 2 is enabled by default only when the module runs dual control."""
-    enabled = HbtnClimate(_module(climate_ctl12=2), _coord(), 1)
-    assert enabled.entity_registry_enabled_default is True
-    disabled = HbtnClimate(_module(climate_ctl12=1), _coord(), 1)
-    assert disabled.entity_registry_enabled_default is False
-
-
-async def test_climate_set_temperature() -> None:
-    """Setting a temperature forwards a tenths-of-degree setpoint."""
-    coord = _coord()
-    entity = HbtnClimate(_module(), coord, 0)
-    await entity.async_set_temperature(**{ATTR_TEMPERATURE: 21.5})
-    coord.client.set_setpoint.assert_awaited_with(5, 1, 215)
-    coord.async_request_refresh.assert_awaited()
-
-
-async def test_climate_set_hvac_mode() -> None:
-    """Setting an HVAC mode writes the climate mode to the bus."""
-    coord = _coord()
-    module = _module(climate_ctl12=1)
-    entity = HbtnClimate(module, coord, 0)
-    await entity.async_set_hvac_mode(HVACMode.COOL)
-    assert module.climate_settings == 2
-    coord.client.set_climate_mode.assert_awaited_with(5, 2, 1)
-
-
-async def test_async_setup_entry_emits_two_units_for_controller(
-    hass: HomeAssistant,
+async def test_missing_reading_is_unknown(
+    hass: HomeAssistant, real_setup: RealSetup
 ) -> None:
-    """A Smart Controller (typ[0]==1) yields two climate units."""
-    module = _module()
-    router = Router(uid="ROUTER-1")
-    router.modules = [module]
-    entry = MagicMock()
-    entry.runtime_data.router = router
-    entry.runtime_data.coordinator = _coord()
+    """A missing temperature reading is reported as unknown, not 0 °C."""
+    module = touch_controller()
+    module.sensors[1].value = None
+    await real_setup(router_with(module))
 
-    added: list = []
-    await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
-    assert sum(isinstance(e, HbtnClimate) for e in added) == 2
+    state = hass.states.get(entity_id_of(hass, CLIMATE_DOMAIN, CLIMATE_UID))
+    assert state.attributes[ATTR_CURRENT_TEMPERATURE] is None
+
+
+async def test_climate_follows_pushed_setpoint(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A setpoint pushed by the bus reaches the state at once."""
+    module = touch_controller()
+    await real_setup(router_with(module))
+
+    module.setvalues[0].value = 23.5
+    module.setvalues[0].notify()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id_of(hass, CLIMATE_DOMAIN, CLIMATE_UID))
+    assert state.attributes[ATTR_TEMPERATURE] == 23.5
+
+
+@pytest.mark.parametrize(
+    ("unique_id", "setpoint_nmbr"),
+    [
+        pytest.param(CLIMATE_UID, 1, id="unit 1"),
+        pytest.param(CLIMATE2_UID, 2, id="unit 2"),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_set_half_degree(
+    hass: HomeAssistant, real_setup: RealSetup, unique_id: str, setpoint_nmbr: int
+) -> None:
+    """A half-degree setpoint is sent in tenths and shown at once."""
+    _entry, client = await real_setup(router_with(touch_controller()))
+    entity_id = entity_id_of(hass, CLIMATE_DOMAIN, unique_id)
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_TEMPERATURE,
+        {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 21.5},
+        blocking=True,
+    )
+    client.set_setpoint.assert_awaited_once_with(TOUCH_ADDR, setpoint_nmbr, 215)
+    assert hass.states.get(entity_id).attributes[ATTR_TEMPERATURE] == 21.5
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_set_hvac_mode_updates_both_units(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A mode change is sent once and shown on both units at once."""
+    _entry, client = await real_setup(router_with(touch_controller(climate_ctl12=2)))
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_HVAC_MODE,
+        {
+            ATTR_ENTITY_ID: entity_id_of(hass, CLIMATE_DOMAIN, CLIMATE_UID),
+            ATTR_HVAC_MODE: HVACMode.COOL,
+        },
+        blocking=True,
+    )
+    client.set_climate_mode.assert_awaited_once_with(TOUCH_ADDR, 2, 2)
+    for unique_id in (CLIMATE_UID, CLIMATE2_UID):
+        entity_id = entity_id_of(hass, CLIMATE_DOMAIN, unique_id)
+        assert hass.states.get(entity_id).state == HVACMode.COOL
+
+
+async def test_turn_off_is_off_mode(hass: HomeAssistant, real_setup: RealSetup) -> None:
+    """turn_off selects the bus off mode."""
+    _entry, client = await real_setup(router_with(touch_controller()))
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_TURN_OFF,
+        {ATTR_ENTITY_ID: entity_id_of(hass, CLIMATE_DOMAIN, CLIMATE_UID)},
+        blocking=True,
+    )
+    client.set_climate_mode.assert_awaited_once_with(TOUCH_ADDR, 4, 1)
+
+
+async def test_climate_command_error_is_translated(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A refused mode change raises a translated error and changes nothing."""
+    module = touch_controller()
+    _entry, client = await real_setup(router_with(module))
+    client.set_climate_mode.side_effect = HabitronError("no answer")
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_HVAC_MODE,
+            {
+                ATTR_ENTITY_ID: entity_id_of(hass, CLIMATE_DOMAIN, CLIMATE_UID),
+                ATTR_HVAC_MODE: HVACMode.COOL,
+            },
+            blocking=True,
+        )
+    assert err.value.translation_key == "command_failed"
+    assert module.climate_settings == 1
+
+
+async def test_second_unit_follows_dual_mode(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """Climate unit 2 is enabled in dual mode and disabled again in single mode."""
+    module = touch_controller()
+    entry, _client = await real_setup(router_with(module))
+    registry = er.async_get(hass)
+    entity_id = entity_id_of(hass, CLIMATE_DOMAIN, CLIMATE2_UID)
+    assert registry.async_get(entity_id).disabled_by is (
+        er.RegistryEntryDisabler.INTEGRATION
+    )
+
+    module.climate_ctl12 = 2
+    entry.runtime_data.async_update_listeners()
+    assert registry.async_get(entity_id).disabled_by is None
+
+    module.climate_ctl12 = 1
+    entry.runtime_data.async_update_listeners()
+    assert registry.async_get(entity_id).disabled_by is (
+        er.RegistryEntryDisabler.INTEGRATION
+    )
+
+
+async def test_user_disabled_second_unit_stays_disabled(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """Dual mode does not re-enable a unit the user disabled."""
+    module = touch_controller()
+    entry, _client = await real_setup(router_with(module))
+    registry = er.async_get(hass)
+    entity_id = entity_id_of(hass, CLIMATE_DOMAIN, CLIMATE2_UID)
+    registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+
+    module.climate_ctl12 = 2
+    entry.runtime_data.async_update_listeners()
+    assert registry.async_get(entity_id).disabled_by is er.RegistryEntryDisabler.USER

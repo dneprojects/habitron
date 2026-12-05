@@ -7,7 +7,6 @@ here.
 """
 
 from datetime import timedelta
-from enum import Enum
 from typing import Final
 
 DOMAIN = "habitron"  # internal name of the integration, matches the directory
@@ -49,31 +48,3 @@ FILE_MOD_NMBR = "mod_nmbr"
 CONF_ENTRY_TYPE: Final = "entry_type"
 ENTRY_TYPE_SEA: Final = "sea"
 SEA_ID: Final = "sea"
-
-
-class DaytimeMode(Enum):
-    """Habitron daytime mode states."""
-
-    day = 1
-    night = 2
-    undefined = 3
-
-
-class AlarmMode(Enum):
-    """Habitron alarm mode states."""
-
-    off = 0
-    on = 4
-
-
-class GroupMode(Enum):
-    """Habitron group mode states."""
-
-    absent = 16
-    present = 32
-    sleeping = 48
-    update = 63
-    config = 64
-    user1 = 80
-    user2 = 96
-    vacation = 112

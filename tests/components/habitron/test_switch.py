@@ -1,382 +1,240 @@
-"""Tests for the Habitron switch platform (habitron_client v2 model)."""
+"""Tests for the Habitron switch platform."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock
 
-from habitron_client import Area, Flag, Led, Module, Output, Router
+from habitron_client import Flag, HabitronError
+import pytest
+from pytest_homeassistant.common import mock_restore_cache
 
-from custom_components.habitron.switch import (
-    ClimateCtlSwitch,
-    HbtnFlag,
-    MicrophoneSwitch,
-    SwitchedLed,
-    SwitchedOutput,
-    async_setup_entry,
+from custom_components.habitron._helpers import async_deviating_area
+from custom_components.habitron.const import DOMAIN
+from homeassistant.components.switch import (
+    DOMAIN as SWITCH_DOMAIN,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, STATE_OFF, STATE_ON
+from homeassistant.core import HomeAssistant, State
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import area_registry as ar, entity_registry as er
 
-from .conftest import class_attr
+from .actuator_models import (
+    ROUTER_UID,
+    TOUCH_ADDR,
+    TOUCH_STREAM,
+    TOUCH_UID,
+    RealSetup,
+    entity_id_of,
+    router_with,
+    touch_controller,
+)
 
-# ---------------------------------------------------------------------------
-# Builders for real v2 model objects
-# ---------------------------------------------------------------------------
-
-
-def _module(uid: str = "MOD-1", addr: int = 5, name: str = "Mod", **kwargs) -> Module:
-    """Build a v2 model module with sensible defaults."""
-    return Module(uid=uid, addr=addr, typ=b"\x01\x02", name=name, **kwargs)
-
-
-def _coord() -> MagicMock:
-    """Build a mock coordinator whose ``client`` is an async stub."""
-    coord = MagicMock()
-    coord.client = AsyncMock()
-    coord.client.set_output = AsyncMock()
-    coord.client.set_flag = AsyncMock()
-    coord.client.set_climate_mode = AsyncMock()
-    return coord
+MIC_UID = f"{TOUCH_UID}_microphone_mode"
+CTL_UID = f"{TOUCH_UID}_climate_controller_2"
 
 
-# ---------------------------------------------------------------------------
-# Class-level metadata
-# ---------------------------------------------------------------------------
+async def _call(hass: HomeAssistant, service: str, entity_id: str) -> None:
+    await hass.services.async_call(
+        SWITCH_DOMAIN, service, {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
 
 
-def test_translation_keys_set() -> None:
-    """State-based switch entities expose translation keys for icons."""
-    assert class_attr(HbtnFlag, "_attr_translation_key") == "habitron_flag"
-    assert class_attr(MicrophoneSwitch, "_attr_translation_key") == "microphone"
-    assert class_attr(ClimateCtlSwitch, "_attr_translation_key") == "climate_ctl"
-
-
-# ---------------------------------------------------------------------------
-# SwitchedOutput
-# ---------------------------------------------------------------------------
-
-
-def test_switched_output_unique_id_and_state() -> None:
-    """SwitchedOutput exposes a stable unique id and reflects member state."""
-    out = Output(name="Out 1", nmbr=0, type=1)
-    entity = SwitchedOutput(_coord(), _module(), out, 0)
-    assert entity.unique_id == "MOD-1_output_0"
-    assert entity.is_on is False
-    out.is_on = True
-    assert entity.is_on is True
-
-
-def test_switched_output_empty_name_falls_back_to_default() -> None:
-    """An empty output name produces the auto-generated ``Out <n+1>``."""
-    out = Output(name=" ", nmbr=2, type=1)
-    entity = SwitchedOutput(_coord(), _module(), out, 0)
-    assert entity._attr_name == "Out 3"
-
-
-def test_switched_output_negative_type_is_disabled_default() -> None:
-    """A negative output.type marks the entity disabled by default."""
-    out = Output(name="Out 1", nmbr=0, type=-1)
-    entity = SwitchedOutput(_coord(), _module(), out, 0)
-    assert entity._attr_entity_registry_enabled_default is False
-
-
-async def test_switched_output_turn_on_forwards_to_comm() -> None:
-    """``async_turn_on`` calls ``client.set_output`` with the module addr."""
-    coord = _coord()
-    entity = SwitchedOutput(coord, _module(), Output(name="Out 1", nmbr=0, type=1), 0)
-    await entity.async_turn_on()
-    coord.client.set_output.assert_awaited_with(5, 1, 1)
-
-
-async def test_switched_output_turn_off_forwards_to_comm() -> None:
-    """``async_turn_off`` calls ``client.set_output`` with 0."""
-    coord = _coord()
-    entity = SwitchedOutput(coord, _module(), Output(name="Out 1", nmbr=0, type=1), 0)
-    await entity.async_turn_off()
-    coord.client.set_output.assert_awaited_with(5, 1, 0)
-
-
-async def test_switched_output_listener_lifecycle() -> None:
-    """The entity subscribes/unsubscribes the member listener on add/remove."""
-    out = Output(name="Out 1", nmbr=0, type=1)
-    entity = SwitchedOutput(_coord(), _module(), out, 0)
-    with (
-        patch(
-            "homeassistant.helpers.update_coordinator."
-            "CoordinatorEntity.async_added_to_hass",
-            new=AsyncMock(),
+@pytest.mark.parametrize(
+    ("unique_id", "service", "method", "args"),
+    [
+        pytest.param(
+            f"{TOUCH_UID}_output_0",
+            SERVICE_TURN_ON,
+            "set_output",
+            (TOUCH_ADDR, 1, True),
+            id="output on",
         ),
-        patch(
-            "homeassistant.helpers.update_coordinator."
-            "CoordinatorEntity.async_will_remove_from_hass",
-            new=AsyncMock(),
+        pytest.param(
+            f"{TOUCH_UID}_output_0",
+            SERVICE_TURN_OFF,
+            "set_output",
+            (TOUCH_ADDR, 1, False),
+            id="output off",
         ),
-    ):
-        await entity.async_added_to_hass()
-        assert len(out._listeners) == 1
-        await entity.async_will_remove_from_hass()
-        assert len(out._listeners) == 0
-
-
-# ---------------------------------------------------------------------------
-# SwitchedLed
-# ---------------------------------------------------------------------------
-
-
-def test_switched_led_naming_and_unique_id() -> None:
-    """LED naming follows the white/red convention and a stable unique id."""
-    white = SwitchedLed(_coord(), _module(), Led(name="", nmbr=0, type=0), 0)
-    assert white._attr_name == "LED white "
-    assert white.unique_id == "MOD-1_led_0"
-    red = SwitchedLed(_coord(), _module(), Led(name="Strip", nmbr=1, type=0), 0)
-    assert red._attr_name == "LED red 1: Strip"
-
-
-def test_switched_led_icons() -> None:
-    """Icon depends on the LED number and on/off state."""
-    red = SwitchedLed(_coord(), _module(), Led(name="r", nmbr=1, type=0), 0)
-    red._led.is_on = False
-    assert red.icon == "mdi:circle-outline"
-    red._led.is_on = True
-    assert red.icon == "mdi:circle-double"
-    white = SwitchedLed(_coord(), _module(), Led(name="w", nmbr=0, type=0), 0)
-    white._led.is_on = True
-    assert white.icon == "mdi:white-balance-sunny"
-    white._led.is_on = False
-    assert white.icon == "mdi:circle-medium"
-
-
-async def test_switched_led_turn_on_off() -> None:
-    """SwitchedLed forwards on/off to ``async_set_led_outp``."""
-    coord = _coord()
-    entity = SwitchedLed(coord, _module(), Led(name="r", nmbr=2, type=0), 0)
-    await entity.async_turn_on()
-    coord.client.set_output.assert_awaited_with(5, 2, 1)
-    await entity.async_turn_off()
-    coord.client.set_output.assert_awaited_with(5, 2, 0)
-
-
-# ---------------------------------------------------------------------------
-# HbtnFlag (module + router)
-# ---------------------------------------------------------------------------
-
-
-async def test_habitron_flag_module_path() -> None:
-    """A module flag uses the module address; is_on tracks the value."""
-    coord = _coord()
-    flag = Flag(name="F", nmbr=5, value=0)
-    entity = HbtnFlag(coord, flag, device_uid="MOD-1", mod_addr=5, idx=0)
-    assert entity.unique_id == "MOD-1_flag_5"
-    assert entity.is_on is False
-    await entity.async_turn_on()
-    coord.client.set_flag.assert_awaited_with(5, 5, 1)
-    flag.value = 1
-    assert entity.is_on is True
-    await entity.async_turn_off()
-    coord.client.set_flag.assert_awaited_with(5, 5, 0)
-
-
-async def test_habitron_flag_router_path() -> None:
-    """A router flag uses the router id as the address."""
-    coord = _coord()
-    flag = Flag(name="F", nmbr=3, value=0)
-    entity = HbtnFlag(coord, flag, device_uid="ROUTER-1", mod_addr=7, idx=0)
-    await entity.async_turn_on()
-    coord.client.set_flag.assert_awaited_with(7, 3, 1)
-
-
-async def test_habitron_flag_listener_lifecycle() -> None:
-    """HbtnFlag subscribes/unsubscribes its flag listener."""
-    flag = Flag(name="F", nmbr=1, value=0)
-    entity = HbtnFlag(_coord(), flag, device_uid="MOD-1", mod_addr=5, idx=0)
-    with (
-        patch(
-            "homeassistant.helpers.update_coordinator."
-            "CoordinatorEntity.async_added_to_hass",
-            new=AsyncMock(),
+        pytest.param(
+            f"{TOUCH_UID}_led_1",
+            SERVICE_TURN_ON,
+            "set_output",
+            (TOUCH_ADDR, 17, True),
+            id="led continues the output numbering",
         ),
-        patch(
-            "homeassistant.helpers.update_coordinator."
-            "CoordinatorEntity.async_will_remove_from_hass",
-            new=AsyncMock(),
+        pytest.param(
+            f"{TOUCH_UID}_flag_1",
+            SERVICE_TURN_ON,
+            "set_flag",
+            (TOUCH_ADDR, 1, True),
+            id="module flag",
         ),
-    ):
-        await entity.async_added_to_hass()
-        assert len(flag._listeners) == 1
-        await entity.async_will_remove_from_hass()
-        assert len(flag._listeners) == 0
+        pytest.param(
+            f"{ROUTER_UID}_flag_2",
+            SERVICE_TURN_OFF,
+            "set_flag",
+            (0, 2, False),
+            id="router flag at address 0",
+        ),
+    ],
+)
+async def test_switch_commands(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    unique_id: str,
+    service: str,
+    method: str,
+    args: tuple[int, int, bool],
+) -> None:
+    """Each switch sends its bus command."""
+    router = router_with(touch_controller())
+    router.flags = [Flag(name="Router flag", nmbr=2, type=1)]
+    _entry, client = await real_setup(router)
+
+    await _call(hass, service, entity_id_of(hass, SWITCH_DOMAIN, unique_id))
+    getattr(client, method).assert_awaited_once_with(*args)
 
 
-# ---------------------------------------------------------------------------
-# ClimateCtlSwitch
-# ---------------------------------------------------------------------------
+async def test_switch_follows_pushed_output(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A pushed output change reaches the state."""
+    module = touch_controller()
+    await real_setup(router_with(module))
+    entity_id = entity_id_of(hass, SWITCH_DOMAIN, f"{TOUCH_UID}_output_0")
+
+    module.outputs[0].is_on = True
+    module.outputs[0].notify()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_ON
 
 
-def test_climate_ctl_switch_state_and_device_info() -> None:
-    """ClimateCtlSwitch derives its state from ``module.climate_ctl12``."""
-    module = _module()
-    module.climate_ctl12 = 2
-    entity = ClimateCtlSwitch(_coord(), module)
-    assert entity.is_on is True
-    assert ("habitron", "MOD-1") in entity.device_info.identifiers
-    module.climate_ctl12 = 1
-    assert entity.is_on is False
+async def test_led_names_are_translated(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """LED names come from translations, with the bus label appended."""
+    await real_setup(router_with(touch_controller()))
+
+    plain = hass.states.get(entity_id_of(hass, SWITCH_DOMAIN, f"{TOUCH_UID}_led_1"))
+    named = hass.states.get(entity_id_of(hass, SWITCH_DOMAIN, f"{TOUCH_UID}_led_2"))
+    assert plain.attributes[ATTR_FRIENDLY_NAME] == "Touch LED red 1"
+    assert named.attributes[ATTR_FRIENDLY_NAME] == "Touch LED red 2: Night"
 
 
-async def test_climate_ctl_switch_turn_on_off() -> None:
-    """Turning the switch on/off flips ``climate_ctl12`` and calls the client."""
-    coord = _coord()
-    module = _module()
-    module.climate_ctl12 = 1
-    entity = ClimateCtlSwitch(coord, module)
-    await entity.async_turn_on()
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_climate_controller_switch_updates_at_once(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """The controller switch sends the choice and shows it without a poll."""
+    module = touch_controller()
+    _entry, client = await real_setup(router_with(module))
+    entity_id = entity_id_of(hass, SWITCH_DOMAIN, CTL_UID)
+    assert hass.states.get(entity_id).attributes[ATTR_FRIENDLY_NAME] == (
+        "Touch Climate controller 2"
+    )
+
+    await _call(hass, SERVICE_TURN_ON, entity_id)
+    client.set_climate_mode.assert_awaited_once_with(TOUCH_ADDR, 1, 2)
     assert module.climate_ctl12 == 2
-    await entity.async_turn_off()
+    assert hass.states.get(entity_id).state == STATE_ON
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_climate_controller_switch_failure_keeps_model(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A refused controller change leaves model and state as they were."""
+    module = touch_controller()
+    _entry, client = await real_setup(router_with(module))
+    client.set_climate_mode.side_effect = HabitronError("no answer")
+    entity_id = entity_id_of(hass, SWITCH_DOMAIN, CTL_UID)
+
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(hass, SERVICE_TURN_ON, entity_id)
+    assert err.value.translation_key == "command_failed"
     assert module.climate_ctl12 == 1
-    coord.client.set_climate_mode.assert_awaited()
+    assert hass.states.get(entity_id).state == STATE_OFF
 
 
-# ---------------------------------------------------------------------------
-# MicrophoneSwitch
-# ---------------------------------------------------------------------------
+async def test_microphone_switch_uses_the_registered_stream(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """The mic command goes to the client registered under the module's stream."""
+    entry, _client = await real_setup(router_with(touch_controller()))
+    connection = MagicMock()
+    entry.runtime_data.ws_provider.active_ws_connections[TOUCH_STREAM] = connection
+    entity_id = entity_id_of(hass, SWITCH_DOMAIN, MIC_UID)
 
-
-def _mic_provider(stream_name: str = "touch_1") -> MagicMock:
-    """Build a ws provider with one active connection."""
-    provider = MagicMock()
-    provider.active_ws_connections = {stream_name: MagicMock()}
-    return provider
-
-
-def test_microphone_switch_unique_id_and_device_info() -> None:
-    """MicrophoneSwitch exposes a stable unique id and device info."""
-    module = _module(uid="MOD-MIC", name="Touch 1")
-    entity = MicrophoneSwitch(module, _mic_provider())
-    assert entity.unique_id == "MOD-MIC_microphone_mode"
-    assert ("habitron", "MOD-MIC") in entity.device_info.identifiers
-    assert entity.is_on is False
-
-
-async def test_microphone_switch_turn_on_off_sends_ws() -> None:
-    """On/off send audio-mode messages over the active websocket."""
-    module = _module(uid="MOD-MIC", name="Touch 1")
-    provider = _mic_provider()
-    ws_connection = provider.active_ws_connections["touch_1"]
-    entity = MicrophoneSwitch(module, provider)
-    await entity.async_turn_on()
-    ws_connection.send_message.assert_called_with(
+    await _call(hass, SERVICE_TURN_ON, entity_id)
+    connection.send_message.assert_called_once_with(
         {"type": "habitron/set_webrtc_audio_mode", "audio_enabled": True}
     )
-    assert entity.is_on is True
-    await entity.async_turn_off()
-    ws_connection.send_message.assert_called_with(
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    await _call(hass, SERVICE_TURN_OFF, entity_id)
+    connection.send_message.assert_called_with(
         {"type": "habitron/set_webrtc_audio_mode", "audio_enabled": False}
     )
-    assert entity.is_on is False
+    assert hass.states.get(entity_id).state == STATE_OFF
 
 
-async def test_microphone_switch_no_ws_connection_no_op() -> None:
-    """No active websocket → state still updates without crashing."""
-    module = _module(uid="MOD-MIC", name="Touch 1")
-    provider = MagicMock()
-    provider.active_ws_connections = {}
-    entity = MicrophoneSwitch(module, provider)
-    await entity.async_turn_on()
-    assert entity.is_on is True
-
-
-# ---------------------------------------------------------------------------
-# async_setup_entry
-# ---------------------------------------------------------------------------
-
-
-def _entry_for(router: Router, *, ws_provider: MagicMock | None = None) -> MagicMock:
-    """Build a config entry whose runtime_data exposes router/coordinator."""
-    entry = MagicMock()
-    entry.runtime_data.router = router
-    entry.runtime_data.coordinator = _coord()
-    entry.runtime_data.ws_provider = ws_provider
-    return entry
-
-
-async def test_async_setup_entry_emits_all_entity_types(hass: HomeAssistant) -> None:
-    """async_setup_entry creates output/led/flag/climate/microphone + router flag."""
-    module = Module(
-        uid="MOD-MIC",
-        addr=5,
-        typ=b"\x01\x05",
-        name="Touch 1",
-        mod_type="Smart Controller Touch",
-    )
-    module.outputs = [Output(name="Out", nmbr=0, type=1)]
-    module.leds = [Led(name="white", nmbr=0, type=0), Led(name="", nmbr=1, type=0)]
-    module.flags = [Flag(name="F", nmbr=1, value=0)]
-    router = Router(uid="ROUTER-1")
-    router.modules = [module]
-    router.flags = [Flag(name="RF", nmbr=1, value=0)]
-    router.areas = [Area(nmbr=0, name="House")]
-    entry = _entry_for(router, ws_provider=_mic_provider())
-
-    added: list = []
-    with patch("custom_components.habitron.switch.er.async_get") as mock_get:
-        registry = MagicMock()
-        registry.async_get_entity_id = MagicMock(return_value=None)
-        mock_get.return_value = registry
-        await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
-
-    assert any(isinstance(e, SwitchedOutput) for e in added)
-    assert sum(isinstance(e, SwitchedLed) for e in added) == 2
-    assert sum(isinstance(e, HbtnFlag) for e in added) == 2  # module + router flag
-    assert any(isinstance(e, ClimateCtlSwitch) for e in added)
-    assert any(isinstance(e, MicrophoneSwitch) for e in added)
-
-
-async def test_async_setup_entry_skips_cled_zero_for_rgb(hass: HomeAssistant) -> None:
-    """For typ b"\x01\x04" the CLED 0 (ambient) is skipped."""  # noqa: D301
-    module = Module(uid="MOD-RGB", addr=5, typ=b"\x01\x04", name="Touch")
-    module.leds = [Led(name="w", nmbr=0, type=0), Led(name="r", nmbr=1, type=0)]
-    router = Router(uid="ROUTER-1")
-    router.modules = [module]
-    entry = _entry_for(router)
-
-    added: list = []
-    with patch("custom_components.habitron.switch.er.async_get") as mock_get:
-        mock_get.return_value.async_get_entity_id = MagicMock(return_value=None)
-        await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
-
-    assert sum(isinstance(e, SwitchedLed) for e in added) == 1
-
-
-async def test_async_setup_entry_assigns_external_area(hass: HomeAssistant) -> None:
-    """An output in a known, non-module area is moved into that HA area."""
-    module = Module(uid="MOD-AL", addr=5, typ=b"\x00\x00", name="Out")
-    module.outputs = [Output(name="Out 1", nmbr=0, type=1, area=5)]
-    router = Router(uid="ROUTER-1")
-    router.modules = [module]
-    router.areas = [Area(nmbr=5, name="Living Room")]
-    entry = _entry_for(router)
-
-    captured: list = []
-    with patch("custom_components.habitron.switch.er.async_get") as mock_get:
-        mock_get.return_value = MagicMock()
-        await async_setup_entry(hass, entry, captured.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
-
-    output = next(e for e in captured if e.unique_id.endswith("_output_0"))
-    assert output._initial_area_id == "living_room"
-
-
-async def test_async_setup_entry_unknown_area_clamped_to_default(
-    hass: HomeAssistant,
+async def test_microphone_switch_without_client_raises(
+    hass: HomeAssistant, real_setup: RealSetup
 ) -> None:
-    """An out-of-range area index is reset to the no-area default."""
-    module = Module(uid="MOD-OV", addr=5, typ=b"\x00\x00", name="Out")
-    module.outputs = [Output(name="Out 1", nmbr=0, type=1, area=99)]
-    router = Router(uid="ROUTER-1")
-    router.modules = [module]
-    router.areas = [Area(nmbr=0, name="House")]
-    entry = _entry_for(router)
+    """Without a connected client the switch refuses instead of faking a state."""
+    await real_setup(router_with(touch_controller()))
+    entity_id = entity_id_of(hass, SWITCH_DOMAIN, MIC_UID)
 
-    captured: list = []
-    with patch("custom_components.habitron.switch.er.async_get") as mock_get:
-        mock_get.return_value = MagicMock()
-        await async_setup_entry(hass, entry, captured.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
+    with pytest.raises(HomeAssistantError) as err:
+        await _call(hass, SERVICE_TURN_ON, entity_id)
+    assert err.value.translation_domain == DOMAIN
+    assert err.value.translation_key == "microphone_no_client"
+    assert hass.states.get(entity_id).state == STATE_OFF
 
-    output = next(e for e in captured if e.unique_id.endswith("_output_0"))
-    assert output._initial_area_id is None
+
+async def test_microphone_switch_restores_its_state(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """The last mic mode survives a restart of Home Assistant."""
+    mock_restore_cache(hass, [State("switch.house_touch_microphone_mode", STATE_ON)])
+    await real_setup(router_with(touch_controller()))
+
+    entity_id = entity_id_of(hass, SWITCH_DOMAIN, MIC_UID)
+    assert entity_id == "switch.house_touch_microphone_mode"
+    assert hass.states.get(entity_id).state == STATE_ON
+
+
+async def test_deviating_area_is_stamped(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """A new output in another bus area lands in that HA area."""
+    module = touch_controller()
+    module.outputs[0].area = 2
+    await real_setup(router_with(module))
+
+    garden = ar.async_get(hass).async_get_area_by_name("Garden")
+    entity_id = entity_id_of(hass, SWITCH_DOMAIN, f"{TOUCH_UID}_output_0")
+    assert er.async_get(hass).async_get(entity_id).area_id == garden.id
+
+
+@pytest.mark.parametrize(
+    ("area_index", "module_area", "created"),
+    [
+        pytest.param(2, 0, "Garden", id="deviating area"),
+        pytest.param(1, 1, None, id="module's own area"),
+        pytest.param(0, 1, None, id="no bus area"),
+        pytest.param(9, 1, None, id="unknown bus area"),
+    ],
+)
+async def test_async_deviating_area_creates_only_what_it_returns(
+    hass: HomeAssistant, area_index: int, module_area: int, created: str | None
+) -> None:
+    """Only the area an entity actually moves into is created."""
+    area_id = async_deviating_area(
+        hass, router_with(touch_controller()), area_index, module_area
+    )
+
+    names = {area.name for area in ar.async_get(hass).async_list_areas()}
+    assert names == ({created} if created else set())
+    assert (area_id is None) is (created is None)

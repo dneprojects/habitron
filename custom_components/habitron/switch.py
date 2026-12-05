@@ -2,18 +2,25 @@
 
 from typing import TYPE_CHECKING, Any, cast
 
-from habitron_client import Flag, Led, Module, Output
+from habitron_client import Flag, Led, Module, Output, SmartController
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
-from homeassistant.const import EntityCategory
+from homeassistant.const import STATE_ON, EntityCategory
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar, entity_registry as er
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import HabitronEntity, HbtnAreaMixin, deviating_area_id, hbtn_device_info
-from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA
+from ._helpers import (
+    HabitronEntity,
+    HbtnAreaMixin,
+    async_deviating_area,
+    async_known_unique_ids,
+    habitron_command,
+    hbtn_device_info,
+)
+from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_SWITCHES, SeaConfigEntry, SeaSwitch
 
@@ -39,19 +46,9 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     router = coordinator.router
     coord = coordinator
-
-    area_reg = ar.async_get(hass)
-    area_ids = {
-        area.nmbr: area_reg.async_get_or_create(area.name).id for area in router.areas
-    }
     # Snapshot before adding so an output's deviating area is stamped only at
     # first creation and a reload never overwrites a later user area choice.
-    known_unique_ids = {
-        registered.unique_id
-        for registered in er.async_entries_for_config_entry(
-            er.async_get(hass), entry.entry_id
-        )
-    }
+    known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
 
     new_devices: list[SwitchEntity] = []
     for module in router.modules:
@@ -60,7 +57,7 @@ async def async_setup_entry(
                 switched = SwitchedOutput(coord, module, output, len(new_devices))
                 if switched.unique_id not in known_unique_ids:
                     switched.set_initial_area(
-                        deviating_area_id(output.area, module.area, area_ids)
+                        async_deviating_area(hass, router, output.area, module.area)
                     )
                 new_devices.append(switched)
         for led in module.leds:
@@ -83,10 +80,11 @@ async def async_setup_entry(
         if module.mod_type.startswith("Smart Controller"):
             new_devices.append(ClimateCtlSwitch(coord, module, len(new_devices)))
         if (
-            module.mod_type == "Smart Controller Touch"
+            isinstance(module, SmartController)
+            and module.mod_type == "Smart Controller Touch"
             and coordinator.ws_provider is not None
         ):
-            new_devices.append(MicrophoneSwitch(module, coordinator.ws_provider))
+            new_devices.append(MicrophoneSwitch(coord, module, coordinator.ws_provider))
 
     for flag in router.flags:
         new_devices.append(
@@ -130,11 +128,13 @@ class SwitchedOutput(HbtnAreaMixin, HabitronEntity, SwitchEntity):
         """Return whether the output is on."""
         return self._output.is_on
 
-    async def async_turn_on(self, **kwargs: Any) -> None:
+    @habitron_command
+    async def async_turn_on(self, /, **kwargs: Any) -> None:
         """Turn the output on."""
         await self.client.set_output(self._module.addr, self._nmbr + 1, True)
 
-    async def async_turn_off(self, **kwargs: Any) -> None:
+    @habitron_command
+    async def async_turn_off(self, /, **kwargs: Any) -> None:
         """Turn the output off."""
         await self.client.set_output(self._module.addr, self._nmbr + 1, False)
 
@@ -151,14 +151,13 @@ class SwitchedLed(HabitronEntity, SwitchEntity):
         super().__init__(coordinator, module, led, idx)
         self._led = led
         self._nmbr = led.nmbr
-        if led.nmbr == 0:
-            led_name, led_no = "LED white", ""
-        else:
-            led_name, led_no = "LED red", str(led.nmbr)
-        if led.name.strip() == "":
-            self._attr_name = f"{led_name} {led_no}"
-        else:
-            self._attr_name = f"{led_name} {led_no}: {led.name}"
+        key = "led_white" if led.nmbr == 0 else "led_red"
+        placeholders = {} if led.nmbr == 0 else {"nmbr": str(led.nmbr)}
+        if led.name.strip():
+            key = f"{key}_named"
+            placeholders["name"] = led.name
+        self._attr_translation_key = key
+        self._attr_translation_placeholders = placeholders
         self._attr_unique_id = f"{module.uid}_led_{led.nmbr}"
 
     @property
@@ -177,13 +176,15 @@ class SwitchedLed(HabitronEntity, SwitchEntity):
             return "mdi:white-balance-sunny"
         return "mdi:circle-medium"
 
-    async def async_turn_on(self, **kwargs: Any) -> None:
+    @habitron_command
+    async def async_turn_on(self, /, **kwargs: Any) -> None:
         """Turn the LED on."""
         await self.client.set_output(
             self._module.addr, self._module.led_output(self._nmbr), True
         )
 
-    async def async_turn_off(self, **kwargs: Any) -> None:
+    @habitron_command
+    async def async_turn_off(self, /, **kwargs: Any) -> None:
         """Turn the LED off."""
         await self.client.set_output(
             self._module.addr, self._module.led_output(self._nmbr), False
@@ -231,11 +232,13 @@ class HbtnFlag(CoordinatorEntity[HbtnCoordinator], SwitchEntity):
         """Return whether the flag is set."""
         return self._flag.value == 1
 
-    async def async_turn_on(self, **kwargs: Any) -> None:
+    @habitron_command
+    async def async_turn_on(self, /, **kwargs: Any) -> None:
         """Set the flag."""
         await self.coordinator.client.set_flag(self._mod_addr, self._nmbr, True)
 
-    async def async_turn_off(self, **kwargs: Any) -> None:
+    @habitron_command
+    async def async_turn_off(self, /, **kwargs: Any) -> None:
         """Clear the flag."""
         await self.coordinator.client.set_flag(self._mod_addr, self._nmbr, False)
 
@@ -246,6 +249,7 @@ class ClimateCtlSwitch(CoordinatorEntity[HbtnCoordinator], SwitchEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "climate_ctl"
     _attr_entity_category = EntityCategory.CONFIG
+    _attr_entity_registry_enabled_default = False
 
     def __init__(
         self, coordinator: HbtnCoordinator, module: Module, idx: int = 0
@@ -255,8 +259,6 @@ class ClimateCtlSwitch(CoordinatorEntity[HbtnCoordinator], SwitchEntity):
         self.idx = idx
         self._module = module
         self._attr_unique_id = f"{module.uid}_climate_controller_2"
-        self._attr_name = "Climate Controller 2"
-        self._attr_entity_registry_enabled_default = False
         self._attr_device_info = hbtn_device_info(module.uid)
 
     @property
@@ -264,61 +266,70 @@ class ClimateCtlSwitch(CoordinatorEntity[HbtnCoordinator], SwitchEntity):
         """Return whether the second climate controller is active."""
         return self._module.climate_ctl12 == 2
 
-    async def async_turn_on(self, **kwargs: Any) -> None:
+    async def _set_ctl12(self, ctl12: int) -> None:
+        """Send the controller choice, then record it."""
+        await self.coordinator.client.set_climate_mode(
+            self._module.addr, self._module.climate_settings, ctl12
+        )
+        self._module.climate_ctl12 = ctl12
+        self.async_write_ha_state()
+
+    @habitron_command
+    async def async_turn_on(self, /, **kwargs: Any) -> None:
         """Activate the second climate controller."""
-        self._module.climate_ctl12 = 2
-        await self.coordinator.client.set_climate_mode(
-            self._module.addr, self._module.climate_settings, self._module.climate_ctl12
-        )
+        await self._set_ctl12(2)
 
-    async def async_turn_off(self, **kwargs: Any) -> None:
+    @habitron_command
+    async def async_turn_off(self, /, **kwargs: Any) -> None:
         """Activate the first climate controller."""
-        self._module.climate_ctl12 = 1
-        await self.coordinator.client.set_climate_mode(
-            self._module.addr, self._module.climate_settings, self._module.climate_ctl12
-        )
+        await self._set_ctl12(1)
 
 
-class MicrophoneSwitch(SwitchEntity):
+class MicrophoneSwitch(CoordinatorEntity[HbtnCoordinator], SwitchEntity, RestoreEntity):
     """Switch to toggle the WebRTC microphone of a Smart Controller Touch."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "microphone"
 
-    def __init__(self, module: Module, provider: HabitronWebRTCProvider) -> None:
+    def __init__(
+        self,
+        coordinator: HbtnCoordinator,
+        module: SmartController,
+        provider: HabitronWebRTCProvider,
+    ) -> None:
         """Initialize the microphone switch."""
+        super().__init__(coordinator)
         self._module = module
-        self._name = "Microphone Mode"
-        self._stream_name = module.name.lower().replace(" ", "_")
         self._provider = provider
         self._attr_unique_id = f"{module.uid}_microphone_mode"
-        self._attr_name = "Microphone Mode"
-        self._state = False
+        self._attr_device_info = hbtn_device_info(module.uid)
+        self._attr_is_on = False
 
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return information to link this entity with the correct device."""
-        return hbtn_device_info(self._module.uid)
-
-    @property
-    def is_on(self) -> bool:
-        """Return the microphone mode state."""
-        return self._state
+    async def async_added_to_hass(self) -> None:
+        """Restore the last mode across a restart of Home Assistant."""
+        await super().async_added_to_hass()
+        if (last_state := await self.async_get_last_state()) is not None:
+            self._attr_is_on = last_state.state == STATE_ON
 
     def _send_audio_mode(self, *, enabled: bool) -> None:
-        """Send the audio-mode command over the module's websocket, if open."""
-        ws_connection = self._provider.active_ws_connections.get(self._stream_name)
-        if ws_connection:
-            ws_connection.send_message(
-                {"type": "habitron/set_webrtc_audio_mode", "audio_enabled": enabled}
+        """Send the audio-mode command over the module's websocket."""
+        ws_connection = self._provider.active_ws_connections.get(
+            self._module.stream_name
+        )
+        if ws_connection is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="microphone_no_client"
             )
+        ws_connection.send_message(
+            {"type": "habitron/set_webrtc_audio_mode", "audio_enabled": enabled}
+        )
+        self._attr_is_on = enabled
+        self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Enable the microphone."""
         self._send_audio_mode(enabled=True)
-        self._state = True
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Disable the microphone."""
         self._send_audio_mode(enabled=False)
-        self._state = False
