@@ -46,7 +46,7 @@ exclude_lines = [
 # core's pyproject.toml; only the per-file-ignores paths are adapted to
 # the HACS layout (custom_components/habitron instead of
 # homeassistant/components/<domain>).
-required-version = ">=0.17.3"  # keep in lockstep with HA core
+required-version = ">=0.17.5"  # keep in lockstep with HA core
 line-length = 88
 target-version = "py314"
 # ``*.md``: ruff 0.16 formats Python blocks inside Markdown. Core scopes its

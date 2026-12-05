@@ -215,7 +215,7 @@ def test_climate_ctl_switch_state_and_device_info() -> None:
     module.climate_ctl12 = 2
     entity = ClimateCtlSwitch(_coord(), module)
     assert entity.is_on is True
-    assert ("habitron", "MOD-1") in entity.device_info["identifiers"]
+    assert ("habitron", "MOD-1") in entity.device_info.identifiers
     module.climate_ctl12 = 1
     assert entity.is_on is False
 
@@ -250,7 +250,7 @@ def test_microphone_switch_unique_id_and_device_info() -> None:
     module = _module(uid="MOD-MIC", name="Touch 1")
     entity = MicrophoneSwitch(module, _mic_provider())
     assert entity.unique_id == "MOD-MIC_microphone_mode"
-    assert ("habitron", "MOD-MIC") in entity.device_info["identifiers"]
+    assert ("habitron", "MOD-MIC") in entity.device_info.identifiers
     assert entity.is_on is False
 
 

@@ -2,7 +2,11 @@
 
 from habitron_client import BusMember, Finger, Input, Module
 
-from homeassistant.components.event import EventDeviceClass, EventEntity
+from homeassistant.components.event import (
+    ButtonEventType,
+    EventDeviceClass,
+    EventEntity,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -19,7 +23,12 @@ from .coordinator import HabitronConfigEntry
 PARALLEL_UPDATES = 1
 
 # Input press codes carried on the member value by ``apply_event``.
-INP_EVENT_TYPES = ["inactive", "single_press", "long_press_start", "long_press_end"]
+INP_EVENT_TYPES: list[str] = [
+    "inactive",
+    ButtonEventType.SINGLE_PRESS,
+    ButtonEventType.LONG_PRESS_START,
+    ButtonEventType.LONG_PRESS_END,
+]
 
 
 async def async_setup_entry(
@@ -110,7 +119,11 @@ class InputPressed(HbtnEvent):
 
     _attr_device_class = EventDeviceClass.BUTTON
     _attr_has_entity_name = True
-    _attr_event_types = ["single_press", "long_press_start", "long_press_end"]
+    _attr_event_types = [
+        ButtonEventType.SINGLE_PRESS,
+        ButtonEventType.LONG_PRESS_START,
+        ButtonEventType.LONG_PRESS_END,
+    ]
 
     def __init__(self, event_if: Input, module: Module, idx: int) -> None:
         """Initialize the button-press event."""

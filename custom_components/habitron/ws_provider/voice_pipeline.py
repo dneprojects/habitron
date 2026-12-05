@@ -11,7 +11,7 @@ import base64
 from collections.abc import AsyncIterator
 import logging
 import struct
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components import tts
 from homeassistant.components.assist_pipeline import (
@@ -27,6 +27,7 @@ from homeassistant.components.stt import (
     AudioSampleRates,
     SpeechMetadata,
 )
+from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.core import Context, callback
 
@@ -197,13 +198,17 @@ async def run_voice_pipeline(
         )
 
         # Specify preferred TTS output format and optional voice
-        tts_audio_output = {
-            tts.ATTR_PREFERRED_FORMAT: AudioFormats.WAV.value,
-            tts.ATTR_PREFERRED_SAMPLE_RATE: AudioSampleRates.SAMPLERATE_16000.value,
-            tts.ATTR_PREFERRED_SAMPLE_CHANNELS: AudioChannels.CHANNEL_MONO.value,
+        tts_audio_output: dict[str, Any] = {
+            TextToSpeechCommonOption.PREFERRED_FORMAT: AudioFormats.WAV.value,
+            TextToSpeechCommonOption.PREFERRED_SAMPLE_RATE: (
+                AudioSampleRates.SAMPLERATE_16000.value
+            ),
+            TextToSpeechCommonOption.PREFERRED_SAMPLE_CHANNELS: (
+                AudioChannels.CHANNEL_MONO.value
+            ),
         }
         if tts_voice:
-            tts_audio_output["voice"] = tts_voice
+            tts_audio_output[TextToSpeechCommonOption.VOICE] = tts_voice
 
         # Run the Assist pipeline
         await async_pipeline_from_audio_stream(

@@ -133,7 +133,7 @@ def test_hbtn_state_reflects_flag_value() -> None:
     router.states = [state]
     entity = HbtnState(state, router, MagicMock(), 0)
     assert entity.unique_id == "ROUTER-1_state_0"
-    assert ("habitron", "ROUTER-1") in entity.device_info["identifiers"]
+    assert ("habitron", "ROUTER-1") in entity.device_info.identifiers
     _stub_write(entity)
     entity._handle_coordinator_update()
     assert entity.is_on is False
@@ -152,7 +152,7 @@ def test_module_health_sensor_state_and_attributes() -> None:
     module = _module()
     entity = ModuleHealthSensor(module, MagicMock(), 0)
     assert entity.unique_id == "MOD-1_health"
-    assert ("habitron", "MOD-1") in entity.device_info["identifiers"]
+    assert ("habitron", "MOD-1") in entity.device_info.identifiers
     # Healthy: off, no faults.
     assert entity.is_on is False
     assert entity.extra_state_attributes == {"fault_codes": [], "faults": []}

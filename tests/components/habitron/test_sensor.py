@@ -504,7 +504,7 @@ def test_hbtnsensor_device_info_links_module() -> None:
     desc = _make_sensor_descriptor()
     coord = MagicMock(spec=DataUpdateCoordinator)
     entity = HbtnSensor(mod, desc, coord, 0)
-    assert ("habitron", "MOD-1") in entity.device_info["identifiers"]
+    assert ("habitron", "MOD-1") in entity.device_info.identifiers
 
 
 def test_hbtn_diag_sensor_device_info_links_module() -> None:
@@ -513,7 +513,7 @@ def test_hbtn_diag_sensor_device_info_links_module() -> None:
     diag = _make_sensor_descriptor()
     coord = MagicMock(spec=DataUpdateCoordinator)
     entity = HbtnDiagSensor(mod, diag, coord, 0)
-    assert ("habitron", "MOD-1") in entity.device_info["identifiers"]
+    assert ("habitron", "MOD-1") in entity.device_info.identifiers
 
 
 def _logic_member() -> MagicMock:
@@ -678,7 +678,7 @@ def test_habitron_client_sensor_device_info() -> None:
         None,
         2,
     )
-    assert ("habitron", "MOD-T") in entity.device_info["identifiers"]
+    assert ("habitron", "MOD-T") in entity.device_info.identifiers
 
 
 def test_habitron_client_sensor_handle_event_other_stream_skipped() -> None:

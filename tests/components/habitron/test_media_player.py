@@ -80,7 +80,7 @@ def test_player_init_seeds_stream_name_and_state() -> None:
     assert player.unique_id == "MOD-T_media_player"
     assert player._stream_name == "touch_1_5"
     assert player.stream_name == "touch_1_5"
-    assert ("habitron", "MOD-T") in player._attr_device_info["identifiers"]
+    assert ("habitron", "MOD-T") in player._attr_device_info.identifiers
 
 
 def test_supported_features_includes_skip_in_multi_mode() -> None:
