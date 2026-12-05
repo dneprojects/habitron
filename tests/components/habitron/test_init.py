@@ -824,7 +824,8 @@ async def test_router_issue_is_cleared_when_the_entry_unloads(
     """The on-unload callback deletes an open router issue."""
     coordinator = setup_integration.runtime_data
     coordinator.router.sys_ok = False
-    coordinator._update_router_issue()
+    coordinator._client.get_module_errors.return_value = {}
+    await coordinator._async_update_router_issue()
     issue_id = f"router_system_error_{coordinator.router.uid}"
     assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
 
@@ -836,6 +837,7 @@ async def _async_setup(coordinator: HbtnCoordinator) -> None:
     """Build a hub reporting its MAC, as the real setup would."""
     coordinator._client = AsyncMock()
     coordinator._client.handle_firmware.return_value = (b"", 0)
+    coordinator._client.get_module_errors.return_value = {}
     coordinator.host = MOCK_HOST
     coordinator.hub = SmartHub(uid=MOCK_UID, lan_mac=MOCK_MAC, macs=[MOCK_MAC])
     await coordinator._async_resolve_uid()

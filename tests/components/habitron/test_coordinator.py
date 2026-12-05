@@ -185,17 +185,59 @@ async def test_router_system_error_raises_and_clears_a_repair_issue(
     coord = _make_coord(hass)
     coord.entry.title = "Living room hub"
     coord.router = Router(uid="rt_1", sys_ok=False)
+    coord.client.get_module_errors.return_value = {}
 
     data = await coord._async_update_data()
     issue = issue_registry.async_get_issue(DOMAIN, "router_system_error_rt_1")
     assert data.sys_ok is False
     assert issue is not None
     assert issue.severity is ir.IssueSeverity.ERROR
-    assert issue.translation_placeholders == {"name": "Living room hub"}
+    assert issue.translation_placeholders == {"name": "Living room hub", "errors": "-"}
 
     coord.router.sys_ok = True
     assert (await coord._async_update_data()).sys_ok is True
     assert issue_registry.async_get_issue(DOMAIN, "router_system_error_rt_1") is None
+
+
+@pytest.mark.parametrize(
+    ("module_errors", "expected"),
+    [
+        pytest.param(
+            AsyncMock(return_value={19: 0x01}),
+            "- 19 Office guests: F1 Timeout Modulkommunikation",
+            id="named-module",
+        ),
+        pytest.param(
+            AsyncMock(return_value={19: 0x01, 40: 0x12}),
+            "- 19 Office guests: F1 Timeout Modulkommunikation\n"
+            "- 40: F2 Fehler Modulkommunikation, F16 Fehler Leistungsteil",
+            id="unknown-module-two-faults",
+        ),
+        pytest.param(
+            AsyncMock(side_effect=HabitronError("no answer")),
+            "-",
+            id="error-list-unreadable",
+        ),
+    ],
+)
+async def test_router_issue_lists_the_module_faults(
+    hass: HomeAssistant,
+    issue_registry: ir.IssueRegistry,
+    module_errors: AsyncMock,
+    expected: str,
+) -> None:
+    """The issue shows the router's module faults like the hub does."""
+    coord = _make_coord(hass)
+    coord.router = Router(uid="rt_1", sys_ok=False)
+    coord.router.modules = [MagicMock(addr=19)]
+    coord.router.modules[0].name = "Office guests"
+    coord.client.get_module_errors = module_errors
+
+    await coord._async_update_data()
+
+    issue = issue_registry.async_get_issue(DOMAIN, "router_system_error_rt_1")
+    assert issue is not None
+    assert issue.translation_placeholders["errors"] == expected
 
 
 async def test_router_issue_is_cleared_on_unload(
@@ -204,6 +246,7 @@ async def test_router_issue_is_cleared_on_unload(
     """No later tick can clear the issue of a removed entry."""
     coord = _make_coord(hass)
     coord.router = Router(uid="rt_1", sys_ok=False)
+    coord.client.get_module_errors.return_value = {}
     await coord._async_update_data()
     assert issue_registry.async_get_issue(DOMAIN, "router_system_error_rt_1")
 

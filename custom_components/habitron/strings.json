@@ -65,12 +65,12 @@
         "data": {
           "host": "Host name or IP of SmartHub",
           "websock_token": "Token for websocket authentication",
-        "panel_user": "Panel user"
+          "panel_user": "Panel user"
         },
         "data_description": {
           "host": "[%key:component::habitron::config::step::user::data_description::host%]",
           "websock_token": "[%key:component::habitron::config::step::user::data_description::websock_token%]",
-        "panel_user": "Home Assistant user the SC Touch panels log in with. If empty, each panel is bound to the user that first connects it."
+          "panel_user": "Home Assistant user the SC Touch panels log in with. If empty, each panel is bound to the user that first connects it."
         },
         "title": "Setup communication"
       }
@@ -824,7 +824,7 @@
     },
     "router_system_error": {
       "title": "Router system error on {name}",
-      "description": "The router on {name} reported a system error, so its modules cannot be reached.\n\n1. Check that the router is powered and that its status LED is not signalling a fault.\n2. Check that the bus cabling to the modules is connected and undamaged.\n\nThe issue disappears on its own within a few minutes of the router reporting a healthy state again. If it does not, restart the router."
+      "description": "The router on {name} reported a system error, for example because a module does not respond.\n\nModule faults (address, name):\n{errors}\n\n1. Check that these modules are powered and that their status LED is not signalling a fault.\n2. Check that the bus cabling to the modules is connected and undamaged.\n\nThe issue disappears on its own within a few minutes of the router reporting a healthy state again. If it does not, restart the router."
     },
     "module_fault": {
       "title": "Habitron module {module} reports a fault",

@@ -75,6 +75,9 @@ class _ReplayClient:
     async def send_network_info(self, *args: Any, **kwargs: Any) -> None:
         """No-op control call."""
 
+    async def get_module_errors(self) -> dict[int, int]:
+        return {}
+
     async def start_mirror(self, *args: Any, **kwargs: Any) -> None:
         """No-op control call."""
 

@@ -160,6 +160,7 @@ def mock_habitron_client() -> Generator[MagicMock]:
         mock_client = mock_client_cls.return_value
         mock_client.host = MOCK_HOST
         mock_client.send_network_info = MagicMock()
+        mock_client.get_module_errors = AsyncMock(return_value={})
         yield mock_test
 
 
@@ -174,6 +175,7 @@ def mock_coordinator_setup() -> Generator[MagicMock]:
     async def _async_setup(self) -> None:
         self._client = AsyncMock()
         self._client.handle_firmware.return_value = (b"", 0)
+        self._client.get_module_errors.return_value = {}
         self.hub = SmartHub(
             uid=MOCK_UID,
             lan_mac=MOCK_MAC,

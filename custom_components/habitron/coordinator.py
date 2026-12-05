@@ -28,6 +28,7 @@ from habitron_client import (
     async_build_system,
     async_refresh_hub,
     async_refresh_system,
+    decode_module_faults,
     get_host_ip,
     normalise_mac,
 )
@@ -579,7 +580,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         self.async_set_auth_refused(False)
         # Outside the try: a host reading hiccup must not fail the tick.
         await self.update()
-        self._update_router_issue()
+        await self._async_update_router_issue()
         return HbtnData(
             crc=crc,
             host_readings_ok=self.host_readings_ok,
@@ -593,21 +594,41 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             self.hass, DOMAIN, f"router_system_error_{self.router.uid}"
         )
 
-    def _update_router_issue(self) -> None:
+    async def _async_update_router_issue(self) -> None:
         """Raise or clear the repair issue for a router system error."""
         issue_id = f"router_system_error_{self.router.uid}"
         if self.router.sys_ok:
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
-        else:
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                issue_id,
-                is_fixable=False,
-                severity=ir.IssueSeverity.ERROR,
-                translation_key="router_system_error",
-                translation_placeholders={"name": self.smhub_name},
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="router_system_error",
+            translation_placeholders={
+                "name": self.smhub_name,
+                "errors": await self._async_module_errors(),
+            },
+        )
+
+    async def _async_module_errors(self) -> str:
+        """List the module faults the router reports, one line per module."""
+        try:
+            errors = await self.client.get_module_errors()
+        except HabitronError as err:
+            _LOGGER.debug("Could not read the module errors: %s", err)
+            errors = {}
+        names = {module.addr: module.name for module in self.router.modules}
+        lines = []
+        for addr, mask in sorted(errors.items()):
+            label = f"{addr} {names[addr]}" if addr in names else str(addr)
+            faults = ", ".join(
+                f"{f.code} {f.label}" for f in decode_module_faults(mask)
             )
+            lines.append(f"- {label}: {faults}")
+        return "\n".join(lines) or "-"
 
     async def _async_read_hub_info(self) -> None:
         """Read the reported address, add-on variant and pairing from hub info.
