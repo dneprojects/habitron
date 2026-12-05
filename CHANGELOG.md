@@ -3,6 +3,22 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b5
+- Beta. Changed: Habitron actions such as hub or module restart need an admin; `update_entity` also allows the owner of the configured token.
+- Changed: an SC Touch panel only accepts the HA user it was first connected with, an admin, or the new option "Panel user"; a different user raises a repair notice.
+- Changed: device triggers only for ekey fingers; use the button triggers for inputs.
+- Changed: translated entity names; entity ids stay.
+- Changed: the GSM notify entity keeps its id when the number changes.
+- Fixed: set temperature dropped the half degree.
+- Fixed: the microphone switch never reached its panel.
+- Fixed: wrong states after a start (covers, dimmers, colour light, analog outputs, contacts, rain and router sensors).
+- Fixed: a repeated ekey finger did not fire, and a reload replayed the last finger.
+- Fixed: a reconnecting panel lost its connection, voice runs and camera sessions were not cleaned up.
+- Fixed: module firmware update cleared the installed version and showed success on failure.
+- Fixed: bus errors in actions show a translated message.
+- Fixed: deleted HA areas came back after a restart.
+- Fixed: diagnostics showed the hub MAC in router and module ids.
+
 ## v3.4.9b4
 - Beta. Fixed: setup failed with "incomplete module inventory" when a Smart Hub up to 3.6.8 reported exactly 23 or 46 modules. Needs habitron_client 2.7.2.
 - Fixed: the status poll no longer overwrites the press code of a pulse input.

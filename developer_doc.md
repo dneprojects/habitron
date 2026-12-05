@@ -4,6 +4,30 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b5
+
+### Review of the platforms outside the core PR
+- Actions: `hub_restart`, `hub_reboot`, `mod_restart` (default all modules),
+  `rtr_restart`, `sc_system_command` via `async_register_admin_service`;
+  `update_entity` for admins or the owner of a hub entry's `websock_token`.
+  Actions are registered once in `async_setup`.
+- `_helpers.habitron_command` maps `HabitronError` of entity commands to
+  `command_failed`; services use the same key.
+- Panels: `ws_provider/binding.py` stores the HA user per stream name
+  (`habitron.panel_users.<entry_id>`); admins, the option `panel_user`, or the
+  bound user are accepted, others get `panel_user_not_allowed` and the fixable
+  issue `panel_user_changed_<stream>`.
+- State: values read from the model in properties or set at add time, pushed
+  members subscribed, commands sent before the model changes.
+- Device triggers only for ekey fingers, firing on a new event timestamp.
+- ws_provider: stale disconnects, voice pipeline ownership, TTS cancel and
+  WebRTC session cleanup; panel entities available only while connected.
+- Update: firmware install keeps versions and re-reads the target; APK URL
+  signed (`async_sign_path`, 1 h).
+- Diagnostics redact the hub uid inside router and module ids; module fault
+  issues are linked to the entry and removed with gone modules.
+- GSM notify unique id by number index, migrated in `async_setup_entry`.
+
 ## v3.4.9b4
 
 ### habitron_client 2.7.2
