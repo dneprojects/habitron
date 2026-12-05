@@ -21,6 +21,7 @@ import pytest
 
 from custom_components.habitron.ws_provider.handlers import register_handlers
 from custom_components.habitron.ws_provider.provider import HabitronWebRTCProvider
+from homeassistant.exceptions import HomeAssistantError
 
 
 def _make_provider(hass: MagicMock | None = None) -> HabitronWebRTCProvider:
@@ -99,6 +100,30 @@ def test_register_handlers_registers_all_expected_commands() -> None:
 
 
 # ---------- register_stream + disconnect cleanup ----------
+
+
+async def test_stale_disconnect_keeps_the_new_connection() -> None:
+    """The old socket closing after a reconnect leaves the new one in place."""
+    provider = _make_provider()
+    handlers = _registered_handlers(provider)
+    provider.module_by_stream = MagicMock(return_value=None)
+    old_conn = _make_connection()
+    new_conn = _make_connection()
+    msg = {"type": "habitron/register_stream", "stream_name": "touch_1", "version": ""}
+
+    await handlers["register_stream"](provider.hass, old_conn, {"id": 1, **msg})
+    await handlers["register_stream"](provider.hass, new_conn, {"id": 1, **msg})
+    task = MagicMock(done=lambda: False)
+    provider.voice_pipelines["touch_1"] = {"task": task}
+
+    old_conn.subscriptions[1]()
+
+    assert provider.active_ws_connections["touch_1"] is new_conn
+    assert "touch_1" in provider.voice_pipelines
+    task.cancel.assert_not_called()
+
+    new_conn.subscriptions[1]()
+    assert "touch_1" not in provider.active_ws_connections
 
 
 async def test_register_stream_stores_connection_and_runs_disconnect() -> None:
@@ -750,11 +775,12 @@ async def test_webrtc_candidate_forwards_to_send_message_when_callback_known() -
 
 
 async def test_webrtc_candidate_queues_when_no_callback() -> None:
-    """A candidate without a callback is queued for later draining."""
+    """A candidate of a negotiating session is queued for later draining."""
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
+    provider.session_to_stream_map["sess-1"] = "touch_1"
     await handlers["webrtc_candidate"](
         provider.hass,
         conn,
@@ -768,6 +794,27 @@ async def test_webrtc_candidate_queues_when_no_callback() -> None:
         },
     )
     assert "sess-1" in provider.pending_candidates
+
+
+async def test_webrtc_candidate_for_unknown_session_is_dropped() -> None:
+    """Candidates of unknown sessions do not pile up."""
+    provider = _make_provider()
+    handlers = _registered_handlers(provider)
+    conn = _make_connection()
+    provider.active_ws_connections["touch_1"] = conn
+    await handlers["webrtc_candidate"](
+        provider.hass,
+        conn,
+        {
+            "id": 1,
+            "type": "habitron/webrtc_candidate",
+            "session_id": "ghost",
+            "candidate": "c-str",
+            "sdp_mid": "mid",
+            "sdp_m_line_index": 0,
+        },
+    )
+    assert provider.pending_candidates == {}
 
 
 # ---------- snapshot_result ----------
@@ -933,7 +980,7 @@ async def test_call_announcement_satellite_error_returned() -> None:
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
     sat = MagicMock()
-    sat.async_internal_announce = AsyncMock(side_effect=RuntimeError("oops"))
+    sat.async_internal_announce = AsyncMock(side_effect=HomeAssistantError("oops"))
     provider.assist_satellites["touch_1"] = sat
     await handlers["call_announcement"](
         provider.hass,

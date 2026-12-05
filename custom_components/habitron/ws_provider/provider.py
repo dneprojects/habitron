@@ -29,6 +29,7 @@ from homeassistant.components.camera import (
 from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
@@ -48,6 +49,7 @@ DATA_PROVIDERS: HassKey[list[HabitronWebRTCProvider]] = HassKey(
     f"{DOMAIN}_ws_providers"
 )
 DATA_HANDLERS_REGISTERED: HassKey[bool] = HassKey(f"{DOMAIN}_ws_handlers")
+SIGNAL_CLIENT_CHANGED = f"{DOMAIN}_client_changed_{{}}"
 
 
 def loaded_providers(hass: HomeAssistant) -> list[HabitronWebRTCProvider]:
@@ -133,10 +135,33 @@ class HabitronWebRTCProvider(CameraWebRTCProvider):
         return DOMAIN
 
     @callback
+    def async_set_connection(
+        self, stream_name: str, connection: ActiveConnection | None
+    ) -> None:
+        """Store or drop a panel's connection and tell its entities."""
+        if connection is None:
+            self.active_ws_connections.pop(stream_name, None)
+        else:
+            self.active_ws_connections[stream_name] = connection
+        async_dispatcher_send(self.hass, SIGNAL_CLIENT_CHANGED.format(stream_name))
+
+    @callback
     def register_media_player(self, player: HbtnMediaPlayer) -> None:
         """Allow media player entities to register themselves with the provider."""
         self.media_players[player.stream_name] = player
         _LOGGER.info("Media player registered for stream: %s", player.stream_name)
+
+    @callback
+    def unregister_media_player(self, player: HbtnMediaPlayer) -> None:
+        """Forget a removed media player entity."""
+        if self.media_players.get(player.stream_name) is player:
+            del self.media_players[player.stream_name]
+
+    @callback
+    def unregister_assist_satellite(self, satellite: HbtnAssistSat) -> None:
+        """Forget a removed assist satellite entity."""
+        if self.assist_satellites.get(satellite.stream_name) is satellite:
+            del self.assist_satellites[satellite.stream_name]
 
     @callback
     def register_assist_satellite(self, satellite: HbtnAssistSat) -> None:
@@ -151,12 +176,11 @@ class HabitronWebRTCProvider(CameraWebRTCProvider):
     ) -> None:
         """Send a structured JSON message to a specific connected client."""
         if not (ws_connection := self.active_ws_connections.get(stream_name)):
-            _LOGGER.warning(
-                "Cannot send message, no client for stream '%s': %s",
-                stream_name,
-                msg.get("type"),
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="webrtc_no_active_client",
+                translation_placeholders={"stream_name": stream_name},
             )
-            return
         ws_connection.send_message(msg)
 
     async def async_broadcast_message(self, msg: dict[str, Any]) -> None:
@@ -227,59 +251,57 @@ class HabitronWebRTCProvider(CameraWebRTCProvider):
         stream_name = stream_source.replace("habitron://", "")
         if not self.active_ws_connections.get(stream_name):
             _LOGGER.error("No client connected for stream '%s'", stream_name)
-            send_message(WebRTCAnswer(answer=""))  # Send empty answer to signal failure
+            send_message(
+                WebRTCError(code="no_client", message="No panel client connected")
+            )
             return
 
+        self.session_to_stream_map[session_id] = stream_name
+        self.webrtc_send_message_callbacks[session_id] = send_message
+        fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self.webrtc_futures[session_id] = fut
         try:
-            self.session_to_stream_map[session_id] = stream_name
-            self.webrtc_send_message_callbacks[session_id] = send_message
-
-            # Modify SDP: Filter IPv6 (Do NOT touch the IP addresses, let P2P handle it!)
-            modified_offer_sdp = _filter_ipv6_candidates(offer_sdp)
-
-            # Send the modified offer to the Flutter client
             await self.async_send_json_message(
                 stream_name,
                 {
                     "type": "habitron/webrtc_offer",
-                    "value": modified_offer_sdp,
+                    "value": _filter_ipv6_candidates(offer_sdp),
                     "session_id": session_id,
                 },
             )
-
-            # Prepare to wait for the client's answer
-            fut: asyncio.Future[Any] = asyncio.Future()
-            self.webrtc_futures[session_id] = fut
-            _LOGGER.info("Waiting for answer from client for session: %s", session_id)
-
-            # Wait for the answer with a timeout
-            try:
-                answer_sdp = await asyncio.wait_for(fut, timeout=10)
-                send_message(WebRTCAnswer(answer=answer_sdp))  # Send answer back to HA
-            except TimeoutError:
-                _LOGGER.error("WebRTC answer timed out for session %s", session_id)
-                send_message(
-                    WebRTCError(code="timeout", message="WebRTC answer timed out")
-                )
-            finally:
-                # Send any candidates that arrived before the answer was processed
-                for candidate_obj in self.pending_candidates.pop(session_id, []):
-                    send_message(candidate_obj)
-
-        except Exception as err:
+            answer_sdp = await asyncio.wait_for(fut, timeout=10)
+        except TimeoutError:
+            _LOGGER.error("WebRTC answer timed out for session %s", session_id)
+            send_message(WebRTCError(code="timeout", message="WebRTC answer timed out"))
+            self.async_close_session(session_id)
+            return
+        except HomeAssistantError as err:
             _LOGGER.error("WebRTC negotiation failed: %s", err)
             send_message(WebRTCError(code="negotiation_failed", message=str(err)))
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="webrtc_negotiation_failed",
-                translation_placeholders={"error": str(err)},
-            ) from err
+            self.async_close_session(session_id)
+            return
+        finally:
+            self.webrtc_futures.pop(session_id, None)
+        send_message(WebRTCAnswer(answer=answer_sdp))
+        # Candidates that arrived before the answer.
+        for candidate_obj in self.pending_candidates.pop(session_id, []):
+            send_message(candidate_obj)
+
+    @callback
+    def async_close_session(self, session_id: str) -> None:
+        """Forget a closed WebRTC session."""
+        if (fut := self.webrtc_futures.pop(session_id, None)) and not fut.done():
+            fut.cancel()
+        self.session_to_stream_map.pop(session_id, None)
+        self.webrtc_send_message_callbacks.pop(session_id, None)
+        self.pending_candidates.pop(session_id, None)
 
     async def async_on_webrtc_candidate(
         self, session_id: str, candidate: RTCIceCandidateInit
     ) -> None:
         """Handle an incoming ICE candidate from Home Assistant."""
-        if not (stream_name := self.session_to_stream_map.get(session_id)):
+        stream_name = self.session_to_stream_map.get(session_id)
+        if not stream_name or stream_name not in self.active_ws_connections:
             _LOGGER.debug("Ignoring candidate for unknown session: %s", session_id)
             return
 
@@ -304,16 +326,13 @@ class HabitronWebRTCProvider(CameraWebRTCProvider):
             )
 
         request_id = uuid.uuid4().hex
-        fut: asyncio.Future[Any] = asyncio.Future()
+        fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
         self.snapshot_futures[request_id] = {"future": fut}
-
-        # Send request to client
-        await self.async_send_json_message(
-            stream_name, {"type": "habitron/snapshot_request", "request_id": request_id}
-        )
-
-        # Wait for the result with timeout
         try:
+            await self.async_send_json_message(
+                stream_name,
+                {"type": "habitron/snapshot_request", "request_id": request_id},
+            )
             return await asyncio.wait_for(fut, timeout=5)
         except TimeoutError as err:
             raise HomeAssistantError(

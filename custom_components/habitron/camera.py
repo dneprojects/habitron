@@ -10,12 +10,15 @@ from homeassistant.components.camera import (
     CameraEntityFeature,
     WebRTCSendMessage,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from ._helpers import hbtn_device_info
+from .const import DOMAIN
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .ws_provider import HabitronWebRTCProvider
+from .ws_provider.entity import HbtnPanelEntity
 
 PARALLEL_UPDATES = 1
 
@@ -38,14 +41,7 @@ async def async_setup_entry(
     new_devices: list[Camera] = []
     for hbt_module in hbtn_rt.modules:
         if hbt_module.mod_type == "Smart Controller Touch":
-            new_devices.append(
-                HbtnCam(
-                    hass,
-                    hbt_module,
-                    len(new_devices),
-                    provider,  # Pass the provider instance correctly
-                )
-            )
+            new_devices.append(HbtnCam(hbt_module, len(new_devices), provider))
 
     if new_devices:
         async_add_entities(new_devices)
@@ -54,17 +50,16 @@ async def async_setup_entry(
         _LOGGER.info("No Habitron Smart Controller Touch modules found")
 
 
-class HbtnCam(Camera):
+class HbtnCam(HbtnPanelEntity, Camera):
     """Habitron Camera entity (the phone publishes media; HA just negotiates)."""
 
     _attr_has_entity_name = True
+    _attr_translation_key = "camera"
     _attr_supported_features = CameraEntityFeature.STREAM | CameraEntityFeature.ON_OFF
-    _attr_frontend_stream_type = "webrtc"
     _attr_is_on = True
 
     def __init__(
         self,
-        hass: HomeAssistant,
         module: Module,
         idx: int,
         provider: HabitronWebRTCProvider,
@@ -74,10 +69,8 @@ class HbtnCam(Camera):
         self._stream_name = getattr(module, "stream_name", "")
         self.idx: int = idx
         self._module: Module = module
-        self._attr_name = f"HbtnCam {idx + 1}"
         self._attr_unique_id = f"{self._module.uid}_camera"
         self._attr_device_info = hbtn_device_info(self._module.uid)
-        self.hass = hass
         self._provider = provider
 
     async def stream_source(self) -> str:
@@ -101,23 +94,22 @@ class HbtnCam(Camera):
         """Turn on the camera."""
         self._attr_is_on = True
         self.async_write_ha_state()
-        _LOGGER.info("Camera turned on: %s", self._attr_name)
+        _LOGGER.info("Camera turned on: %s", self.entity_id)
 
     async def async_turn_off(self) -> None:
         """Turn off the camera."""
         self._attr_is_on = False
         self.async_write_ha_state()
-        _LOGGER.info("Camera turned off: %s", self._attr_name)
+        _LOGGER.info("Camera turned off: %s", self.entity_id)
 
     async def async_handle_async_webrtc_offer(
         self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage
     ) -> None:
         """Handle the WebRTC offer coming from the HA frontend."""
         if not self._attr_is_on:
-            _LOGGER.warning("Attempted to start stream on a camera that is off")
-            raise RuntimeError("Cannot start stream when the camera is off")
-        if not self._provider:
-            raise RuntimeError("No WebRTC provider available for this camera")
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="camera_off"
+            )
         await self._provider.async_handle_async_webrtc_offer(
             camera=self,
             offer_sdp=offer_sdp,
@@ -129,6 +121,9 @@ class HbtnCam(Camera):
         self, session_id: str, candidate: RTCIceCandidateInit
     ) -> None:
         """Forward frontend ICE candidates to the provider."""
-        if not self._provider:
-            return
         await self._provider.async_on_webrtc_candidate(session_id, candidate)
+
+    @callback
+    def close_webrtc_session(self, session_id: str) -> None:
+        """Release the provider's state of a closed session."""
+        self._provider.async_close_session(session_id)

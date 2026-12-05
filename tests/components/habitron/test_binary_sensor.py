@@ -1,8 +1,10 @@
 """Tests for the Habitron binary_sensor platform (habitron_client v2 model)."""
 
+from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from habitron_client import Area, Flag, Input, Module, Router, Sensor
+from habitron_client import Area, Flag, Input, Module, Router, Sensor, SmartController
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron.binary_sensor import (
     HbtnState,
@@ -14,7 +16,10 @@ from custom_components.habitron.binary_sensor import (
     RainSensor,
     async_setup_entry,
 )
+from custom_components.habitron.const import DOMAIN
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from .conftest import class_attr
 
@@ -250,21 +255,74 @@ async def test_async_setup_entry_emits_entities(hass: HomeAssistant) -> None:
     assert any(isinstance(e, HbtnState) for e in added)
 
 
-async def test_async_setup_entry_assigns_switch_input_area(hass: HomeAssistant) -> None:
-    """A switch input in a known non-module area is moved into that HA area."""
-    module = Module(uid="MOD-1", addr=5, typ=b"\x00\x00", name="In")
-    module.inputs = [Input(name="Sw", nmbr=0, type=2, value=0, area=5)]
-    router = Router(uid="ROUTER-1")
+async def test_states_are_right_right_after_setup(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """Closed inputs, rain and set router flags read on without a bus change."""
+    module = _module()
+    module.inputs = [Input(name="Window", nmbr=0, type=2, value=1)]
+    module.sensors = [Sensor(name="Rain", nmbr=0, type=2, value=74)]
+    router = Router(uid="rt_1")
+    router.modules = [module]
+    router.states = [Flag(name="System OK", nmbr=0, idx=0, type=1, value=1)]
+
+    await real_setup(router)
+
+    registry = er.async_get(hass)
+    for unique_id in ("MOD-1_input_0", "MOD-1_rain", "rt_1_state_0"):
+        entity_id = registry.async_get_entity_id("binary_sensor", DOMAIN, unique_id)
+        assert entity_id is not None
+        assert hass.states.get(entity_id).state == STATE_ON
+
+
+async def test_switch_input_area_assigned(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """A switch input in another bus area lands in that HA area."""
+    module = _module()
+    module.inputs = [Input(name="Window", nmbr=0, type=2, value=0, area=5)]
+    router = Router(uid="rt_1")
     router.modules = [module]
     router.areas = [Area(nmbr=5, name="Living Room")]
-    entry = _entry_for(router)
 
-    with patch("custom_components.habitron.binary_sensor.er.async_get") as mock_get:
-        registry = MagicMock()
-        registry.async_get_entity_id = MagicMock(return_value="binary_sensor.fake")
-        mock_get.return_value = registry
-        await async_setup_entry(hass, entry, lambda es: None)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
+    await real_setup(router)
 
-    registry.async_update_entity.assert_called_with(
-        "binary_sensor.fake", area_id="living_room"
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("binary_sensor", DOMAIN, "MOD-1_input_0")
+    assert entity_id is not None
+    assert registry.async_get(entity_id).area_id == "living_room"
+
+
+async def test_listening_sensor_follows_satellite(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """The listening sensor is on while the panel's satellite listens."""
+    touch = SmartController(
+        uid="MOD-T",
+        addr=4,
+        typ=b"\x01\x04",
+        name="Touch",
+        mod_type="Smart Controller Touch",
     )
+    router = Router(uid="rt_1")
+    router.modules = [touch]
+
+    entry, _client = await real_setup(router)
+
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "binary_sensor", DOMAIN, "MOD-T_listening_status"
+    )
+    assert entity_id is not None
+    assert hass.states.get(entity_id).state == STATE_OFF
+    satellite = entry.runtime_data.ws_provider.assist_satellites[touch.stream_name]
+
+    satellite.set_listening()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_ON
+
+    satellite.set_processing()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).state == STATE_OFF

@@ -27,7 +27,7 @@ def _module(uid: str = "MOD-1", **kwargs) -> Module:
 def test_input_pressed_fires_for_press_code() -> None:
     """A press code maps to the matching button event; the reset is ignored."""
     inp = Input(name="Btn", nmbr=0, type=1, value=0)
-    entity = InputPressed(inp, _module(), 0)
+    entity = InputPressed(inp, _module(), MagicMock(), 0)
     entity._trigger_event = MagicMock()
     entity.async_write_ha_state = MagicMock()
 
@@ -44,9 +44,9 @@ def test_input_pressed_fires_for_press_code() -> None:
 async def test_input_pressed_listener_lifecycle() -> None:
     """The event entity subscribes/unsubscribes the input listener."""
     inp = Input(name="Btn", nmbr=0, type=1, value=0)
-    entity = InputPressed(inp, _module(), 0)
+    entity = InputPressed(inp, _module(), MagicMock(), 0)
     with patch(
-        "homeassistant.components.event.EventEntity.async_added_to_hass",
+        "homeassistant.helpers.update_coordinator.CoordinatorEntity.async_added_to_hass",
         new=AsyncMock(),
     ):
         await entity.async_added_to_hass()
@@ -63,7 +63,7 @@ async def test_input_pressed_listener_lifecycle() -> None:
 def test_finger_detected_fires_with_user_and_finger() -> None:
     """FingerDetected fires the finger event with the raw user/finger."""
     finger = Finger(name="Finger", nmbr=0, type=2)
-    entity = FingerDetected(finger, _module(), 0)
+    entity = FingerDetected(finger, _module(), MagicMock(), 0)
     entity._trigger_event = MagicMock()
     entity.async_write_ha_state = MagicMock()
 
@@ -77,7 +77,7 @@ def test_finger_detected_fires_with_user_and_finger() -> None:
 def test_finger_detected_disabled_user() -> None:
     """A finger value > 10 marks the user disabled (negated + offset)."""
     finger = Finger(name="Finger", nmbr=0, type=2)
-    entity = FingerDetected(finger, _module(), 0)
+    entity = FingerDetected(finger, _module(), MagicMock(), 0)
     entity._trigger_event = MagicMock()
     entity.async_write_ha_state = MagicMock()
 
@@ -90,7 +90,7 @@ def test_finger_detected_disabled_user() -> None:
 def test_ekey_user_event_matches_user() -> None:
     """EkeyUserEvent fires a finger-named event for its own user only."""
     finger = Finger(name="Finger", nmbr=0, type=2)
-    entity = EkeyUserEvent(finger, _module(), 0, 5, "Alice")
+    entity = EkeyUserEvent(finger, _module(), MagicMock(), 0, 5, "Alice")
     entity._trigger_event = MagicMock()
     entity.async_write_ha_state = MagicMock()
     assert entity.unique_id == "MOD-1_ekey_user_5"
@@ -145,7 +145,7 @@ def test_input_pressed_uses_the_button_trigger_types(
 ) -> None:
     """Press codes map onto the event types the core button triggers expect."""
     inp = Input(name="Btn", nmbr=0, type=1, value=code)
-    entity = InputPressed(inp, _module(), 0)
+    entity = InputPressed(inp, _module(), MagicMock(), 0)
     entity._trigger_event = MagicMock()
     entity.async_write_ha_state = MagicMock()
 
@@ -160,5 +160,5 @@ def test_fingerprint_events_are_no_buttons() -> None:
     """Fingerprint events must not show up as targets of the button triggers."""
     finger = Finger(name="Finger", nmbr=0)
     module = _module()
-    assert FingerDetected(finger, module, 0).device_class is None
-    assert EkeyUserEvent(finger, module, 1, 1, "Anna").device_class is None
+    assert FingerDetected(finger, module, MagicMock(), 0).device_class is None
+    assert EkeyUserEvent(finger, module, MagicMock(), 1, 1, "Anna").device_class is None

@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import (
     HbtnAreaMixin,
@@ -18,7 +19,8 @@ from ._helpers import (
     deviating_area_id,
     hbtn_device_info,
 )
-from .coordinator import HabitronConfigEntry
+from .const import EKEY_FINGER_EVENT_TYPES
+from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
 
@@ -57,7 +59,9 @@ async def async_setup_entry(
     for hbt_module in hbtn_rt.modules:
         for mod_input in hbt_module.inputs:
             if abs(mod_input.type) == 1:  # pulse switch
-                pressed = InputPressed(mod_input, hbt_module, len(new_devices))
+                pressed = InputPressed(
+                    mod_input, hbt_module, coordinator, len(new_devices)
+                )
                 if pressed.unique_id not in known_unique_ids:
                     pressed.set_initial_area(
                         deviating_area_id(mod_input.area, hbt_module.area, area_ids)
@@ -65,13 +69,16 @@ async def async_setup_entry(
                 new_devices.append(pressed)
         if hbt_module.mod_type == "Fanekey":
             new_devices.append(
-                FingerDetected(hbt_module.fingers[0], hbt_module, len(new_devices))
+                FingerDetected(
+                    hbt_module.fingers[0], hbt_module, coordinator, len(new_devices)
+                )
             )
             for user_obj in hbt_module.ids:
                 new_devices.append(
                     EkeyUserEvent(
                         hbt_module.fingers[0],
                         hbt_module,
+                        coordinator,
                         len(new_devices),
                         user_obj.nmbr,
                         user_obj.name,
@@ -82,14 +89,16 @@ async def async_setup_entry(
         async_add_entities(new_devices)
 
 
-class HbtnEvent(HbtnAreaMixin, EventEntity):
+class HbtnEvent(HbtnAreaMixin, CoordinatorEntity[HbtnCoordinator], EventEntity):
     """Base representation of a Habitron event entity."""
 
     _attr_translation_key = "hbtn_event"
 
-    def __init__(self, event_if: BusMember, module: Module, idx: int) -> None:
+    def __init__(
+        self, event_if: BusMember, module: Module, coord: HbtnCoordinator, idx: int
+    ) -> None:
         """Initialize an HbtnEvent bound to a model member."""
-        super().__init__()
+        super().__init__(coord, context=idx)
         self.idx = idx
         self._if = event_if
         self._module = module
@@ -125,9 +134,11 @@ class InputPressed(HbtnEvent):
         ButtonEventType.LONG_PRESS_END,
     ]
 
-    def __init__(self, event_if: Input, module: Module, idx: int) -> None:
+    def __init__(
+        self, event_if: Input, module: Module, coord: HbtnCoordinator, idx: int
+    ) -> None:
         """Initialize the button-press event."""
-        super().__init__(event_if, module, idx)
+        super().__init__(event_if, module, coord, idx)
         self._input = event_if
 
     @callback
@@ -150,9 +161,11 @@ class FingerDetected(HbtnEvent):
     _attr_has_entity_name = True
     _attr_event_types = ["finger"]
 
-    def __init__(self, event_if: Finger, module: Module, idx: int) -> None:
+    def __init__(
+        self, event_if: Finger, module: Module, coord: HbtnCoordinator, idx: int
+    ) -> None:
         """Initialize the finger-detected event."""
-        super().__init__(event_if, module, idx)
+        super().__init__(event_if, module, coord, idx)
         self._finger = event_if
         self._attr_extra_state_attributes = {"last_user": None, "last_finger": None}
 
@@ -176,27 +189,20 @@ class EkeyUserEvent(HbtnEvent):
 
     _attr_has_entity_name = True
 
-    _FINGER_NAMES = {
-        1: "left_pinky",
-        2: "left_ring",
-        3: "left_middle",
-        4: "left_index",
-        5: "left_thumb",
-        6: "right_thumb",
-        7: "right_index",
-        8: "right_middle",
-        9: "right_ring",
-        10: "right_pinky",
-    }
-
     def __init__(
-        self, event_if: Finger, module: Module, idx: int, u_id: int, u_name: str
+        self,
+        event_if: Finger,
+        module: Module,
+        coord: HbtnCoordinator,
+        idx: int,
+        u_id: int,
+        u_name: str,
     ) -> None:
         """Initialize a per-user finger event."""
-        super().__init__(event_if, module, idx)
+        super().__init__(event_if, module, coord, idx)
         self._finger = event_if
         self._u_id = u_id
-        self._attr_event_types = list(self._FINGER_NAMES.values())
+        self._attr_event_types = list(EKEY_FINGER_EVENT_TYPES.values())
         self._attr_name = f"{u_name}"
         self._attr_unique_id = f"{module.uid}_ekey_user_{u_id}"
 
@@ -209,5 +215,5 @@ class EkeyUserEvent(HbtnEvent):
             user = user * -1
             finger = finger - 128
         if user == self._u_id and 1 <= finger <= 10:
-            self._trigger_event(self._FINGER_NAMES[finger], {"finger_id": finger})
+            self._trigger_event(EKEY_FINGER_EVENT_TYPES[finger], {"finger_id": finger})
             self.async_write_ha_state()

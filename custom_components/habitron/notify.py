@@ -1,33 +1,51 @@
 """Platform for notification integration."""
 
-import logging
-from typing import TYPE_CHECKING
-
-from habitron_client import HabitronClient, HbtnCommand, Module
+from habitron_client import HbtnCommand, Module
 
 from homeassistant.components.notify import NotifyEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_platform
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import entity_platform, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import (
     async_show_on_display,
+    habitron_command,
     hbtn_device_info,
     resolve_stored_message,
     selected_message_id,
 )
 from .const import DOMAIN, SERVICE_CLEAR_SENT_MESSAGE, SERVICE_SEND_SELECTED_MESSAGE
-from .coordinator import HabitronConfigEntry
+from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .text import DISPLAY_TYPES
 
-if TYPE_CHECKING:
-    from .coordinator import HbtnCoordinator
-
-_LOGGER = logging.getLogger(__name__)
-
 PARALLEL_UPDATES = 1
+GSM_TYPE = b"\x1e\x03"
+
+
+def _gsm_unique_id(module: Module, gsm_number: HbtnCommand) -> str:
+    """Return the SMS target's unique id, keyed by the stable number index."""
+    return f"{module.uid}_sms_{gsm_number.nmbr}"
+
+
+def _async_migrate_gsm_unique_ids(hass: HomeAssistant, modules: list[Module]) -> None:
+    """Move SMS targets from the number text to the number index as unique id."""
+    registry = er.async_get(hass)
+    for module in modules:
+        if module.typ != GSM_TYPE:
+            continue
+        for gsm_number in module.gsm_numbers:
+            text = gsm_number.name.replace(" ", "").replace("-", "")
+            old_uid = f"{module.uid}_sms_{text}"
+            new_uid = _gsm_unique_id(module, gsm_number)
+            if old_uid == new_uid or registry.async_get_entity_id(
+                "notify", DOMAIN, new_uid
+            ):
+                continue
+            if entity_id := registry.async_get_entity_id("notify", DOMAIN, old_uid):
+                registry.async_update_entity(entity_id, new_unique_id=new_uid)
 
 
 async def async_setup_entry(
@@ -37,13 +55,14 @@ async def async_setup_entry(
 ) -> None:
     """Add notification entities for display and GSM modules."""
     coordinator = entry.runtime_data
+    _async_migrate_gsm_unique_ids(hass, coordinator.router.modules)
     new_devices: list[NotifyEntity] = []
     for hbt_module in coordinator.router.modules:
         if hbt_module.typ in DISPLAY_TYPES:
             new_devices.append(HbtnDisplayMessage(hbt_module, coordinator))
-        if hbt_module.typ == b"\x1e\x03":
+        if hbt_module.typ == GSM_TYPE:
             new_devices.extend(
-                HbtnGSMMessage(hbt_module, sms, coordinator.client)
+                HbtnGSMMessage(hbt_module, sms, coordinator)
                 for sms in hbt_module.gsm_numbers
             )
 
@@ -59,45 +78,38 @@ async def async_setup_entry(
     )
 
 
-class HbtnGSMMessage(NotifyEntity):
+class HbtnGSMMessage(CoordinatorEntity[HbtnCoordinator], NotifyEntity):
     """Representation of a Habitron GSM SMS target."""
 
     _attr_has_entity_name = True
 
     def __init__(
-        self, module: Module, gsm_number: HbtnCommand, client: HabitronClient
+        self, module: Module, gsm_number: HbtnCommand, coordinator: HbtnCoordinator
     ) -> None:
         """Initialize a GSM SMS notify entity."""
-        super().__init__()
+        super().__init__(coordinator)
         self._module = module
-        self._client = client
         self.messages = module.messages
         self.sms_id = gsm_number.nmbr
-        self.sms_no = gsm_number.name.replace(" ", "").replace("-", "")
         self._attr_name = f"SMS {gsm_number.name}"
-        self._attr_unique_id = f"{self._module.uid}_sms_{self.sms_no}"
+        self._attr_unique_id = _gsm_unique_id(module, gsm_number)
 
     @property
     def device_info(self) -> DeviceInfo:
         """Return information to link this entity with the correct device."""
         return hbtn_device_info(self._module.uid)
 
+    @habitron_command
     async def async_send_message(self, message: str, title: str | None = None) -> None:
-        """Send an SMS via the GSM module.
-
-        Free-text payloads are not supported; only stored message ids reach the
-        bus. Log and skip when the text is not a known stored message.
-        """
+        """Send a stored message as SMS; free text cannot be sent."""
         msg_id, _label = resolve_stored_message(self.messages, message)
         if msg_id is None:
-            _LOGGER.warning(
-                "Cannot send free-text SMS via HbtnGSMMessage: %r is not a"
-                " known stored message on module %s",
-                message,
-                self._module.uid,
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_stored_message",
+                translation_placeholders={"message": message},
             )
-            return
-        await self._client.send_sms(self._module.addr, msg_id, self.sms_id)
+        await self.coordinator.client.send_sms(self._module.addr, msg_id, self.sms_id)
 
     async def async_clear_sent_message(self) -> None:
         """Refuse: an SMS cannot be taken back once it has been sent."""
@@ -105,6 +117,7 @@ class HbtnGSMMessage(NotifyEntity):
             translation_domain=DOMAIN, translation_key="sms_cannot_be_cleared"
         )
 
+    @habitron_command
     async def async_send_selected_message(self) -> None:
         """Send whatever is picked in the module's message list to this number.
 
@@ -112,14 +125,14 @@ class HbtnGSMMessage(NotifyEntity):
         action sits here and not on the list: one module's messages can go to
         any of its numbers.
         """
-        await self._client.send_sms(
+        await self.coordinator.client.send_sms(
             self._module.addr,
             selected_message_id(self.hass, self._module.uid),
             self.sms_id,
         )
 
 
-class HbtnDisplayMessage(NotifyEntity):
+class HbtnDisplayMessage(CoordinatorEntity[HbtnCoordinator], NotifyEntity):
     """A message on a module display, as a notify target.
 
     Sits beside ``text.<module>_message``: the text entity is the field you
@@ -132,9 +145,8 @@ class HbtnDisplayMessage(NotifyEntity):
 
     def __init__(self, module: Module, coordinator: HbtnCoordinator) -> None:
         """Initialize the display notify target."""
-        super().__init__()
+        super().__init__(coordinator)
         self._module = module
-        self._smhub = coordinator
         self._attr_unique_id = f"{module.uid}_message"
 
     @property

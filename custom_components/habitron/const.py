@@ -77,3 +77,20 @@ class GroupMode(Enum):
     user1 = 80
     user2 = 96
     vacation = 112
+
+
+# Ekey finger number (1..10) to its event type.
+EKEY_FINGER_EVENT_TYPES: Final = {
+    1: "left_pinky",
+    2: "left_ring",
+    3: "left_middle",
+    4: "left_index",
+    5: "left_thumb",
+    6: "right_thumb",
+    7: "right_index",
+    8: "right_middle",
+    9: "right_ring",
+    10: "right_pinky",
+}
+# Dispatcher signal carrying whether a panel's assist satellite listens.
+SIGNAL_SATELLITE_LISTENING: Final = "habitron_satellite_listening_{}"

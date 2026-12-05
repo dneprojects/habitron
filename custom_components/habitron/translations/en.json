@@ -135,9 +135,19 @@
         "name": "Dimmed output"
       }
     },
+    "assist_satellite": {
+      "voice": {
+        "name": "Voice"
+      }
+    },
+    "camera": {
+      "camera": {
+        "name": "Camera"
+      }
+    },
     "media_player": {
       "habitron_speaker": {
-        "name": "Speaker"
+        "name": "Player"
       }
     },
     "number": {
@@ -469,6 +479,7 @@
           "event_type": {
             "state": {
               "inactive": "Inactive",
+              "finger": "Finger detected",
               "single_press": "short pressed",
               "long_press_start": "Long press started",
               "long_press_end": "long press released",
@@ -667,17 +678,29 @@
     "update_timeout": {
       "message": "Timeout fetching system status from SmartHub."
     },
-    "webrtc_negotiation_failed": {
-      "message": "WebRTC negotiation failed: {error}"
-    },
     "webrtc_no_active_client": {
       "message": "No active client for stream {stream_name}."
     },
     "webrtc_snapshot_timeout": {
       "message": "Snapshot request timed out."
     },
+    "webrtc_snapshot_failed": {
+      "message": "The panel could not deliver a snapshot."
+    },
     "webrtc_stream_source_unavailable": {
       "message": "Stream source unavailable."
+    },
+    "camera_off": {
+      "message": "The camera is off."
+    },
+    "media_not_resolvable": {
+      "message": "Cannot play {media_id}."
+    },
+    "panel_player_missing": {
+      "message": "The panel has no media player for the announcement."
+    },
+    "unknown_stored_message": {
+      "message": "\"{message}\" is not a stored message of this module."
     },
     "websocket_provider_missing": {
       "message": "WebSocket provider not initialized on SmartHub."
@@ -722,10 +745,6 @@
   },
   "device_automation": {
     "trigger_type": {
-      "single_press": "{entity_name} short pressed",
-      "long_press_start": "{entity_name} long press started",
-      "long_press_end": "{entity_name} long press released",
-      "finger": "{entity_name} (General): Any finger",
       "left_pinky": "User {entity_name}: small finger left",
       "left_ring": "User {entity_name}: ring finger left",
       "left_middle": "User {entity_name}: middle finger left",

@@ -15,11 +15,15 @@ from homeassistant.components.assist_satellite import (
 )
 from homeassistant.components.assist_satellite.entity import AssistSatelliteState  # pylint: disable=home-assistant-component-root-import
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from ._helpers import hbtn_device_info
+from .const import DOMAIN, SIGNAL_SATELLITE_LISTENING
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .ws_provider import HabitronWebRTCProvider
+from .ws_provider.entity import HbtnPanelEntity
 
 PARALLEL_UPDATES = 1
 
@@ -42,35 +46,30 @@ async def async_setup_entry(
         return
 
     provider: HabitronWebRTCProvider = coordinator.ws_provider
-    new_devices = []
-
-    for hbt_module in hbtn_rt.modules:
-        if (
-            isinstance(hbt_module, SmartController)
-            and hbt_module.mod_type == "Smart Controller Touch"
-        ):
-            new_devices.append(HbtnAssistSat(hass, hbt_module, provider))
-            provider.assist_satellites[hbt_module.stream_name] = new_devices[-1]
+    new_devices = [
+        HbtnAssistSat(hbt_module, provider)
+        for hbt_module in hbtn_rt.modules
+        if isinstance(hbt_module, SmartController)
+        and hbt_module.mod_type == "Smart Controller Touch"
+    ]
 
     if new_devices:
         async_add_entities(new_devices)
         _LOGGER.info("Added %d Habitron assist satellite(s)", len(new_devices))
 
 
-class HbtnAssistSat(AssistSatelliteEntity):
+class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
     """Representation of a Habitron client as an assist satellite."""
 
     _attr_has_entity_name = True
-    _attr_name = "Voice"
+    _attr_translation_key = "voice"
 
     def __init__(
         self,
-        hass: HomeAssistant,
         module: SmartController,
         provider: HabitronWebRTCProvider,
     ) -> None:
         """Initialize the assist satellite."""
-        self._hass = hass
         self._module: SmartController = module
         self._provider = provider
         self._stream_name: str = module.stream_name
@@ -80,7 +79,6 @@ class HbtnAssistSat(AssistSatelliteEntity):
             AssistSatelliteEntityFeature.ANNOUNCE
             | AssistSatelliteEntityFeature.START_CONVERSATION
         )
-        self._attr_state = AssistSatelliteState.IDLE
         self._not_recognized = False
         self.recognition_disabled = False
 
@@ -88,6 +86,26 @@ class HbtnAssistSat(AssistSatelliteEntity):
     def stream_name(self) -> str:
         """Return the stream name used for websocket communication."""
         return self._stream_name
+
+    async def async_added_to_hass(self) -> None:
+        """Register with the provider."""
+        await super().async_added_to_hass()
+        self._provider.register_assist_satellite(self)
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Leave the provider."""
+        self._provider.unregister_assist_satellite(self)
+        await super().async_will_remove_from_hass()
+
+    @callback
+    def _set_state(self, state: AssistSatelliteState) -> None:
+        """Set the state and tell the listening sensor."""
+        super()._set_state(state)
+        async_dispatcher_send(
+            self.hass,
+            SIGNAL_SATELLITE_LISTENING.format(self._stream_name),
+            state == AssistSatelliteState.LISTENING,
+        )
 
     @callback
     def set_listening(self) -> None:
@@ -135,10 +153,9 @@ class HbtnAssistSat(AssistSatelliteEntity):
         _LOGGER.debug("Sending media URL to Flutter client: %s", announcement.media_id)
         media_player = self._provider.media_players.get(self._stream_name)
         if media_player is None:
-            _LOGGER.warning(
-                "No media player available for %s, cannot announce", self._stream_name
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="panel_player_missing"
             )
-            return
         if announcement.preannounce_media_id:
             media_url = await media_player.process_media_id(
                 announcement.preannounce_media_id

@@ -10,6 +10,8 @@ without spinning up a real Assist pipeline. We can also fire fake
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from custom_components.habitron.ws_provider.voice_pipeline import run_voice_pipeline
 from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
 
@@ -102,9 +104,18 @@ async def test_run_voice_pipeline_warns_when_no_satellite() -> None:
 async def test_run_voice_pipeline_drops_pipeline_state_on_completion() -> None:
     """The provider's voice_pipelines entry is cleaned up at the end."""
     provider = _make_provider()
-    provider.voice_pipelines["touch_1"] = {"task": MagicMock()}
+    provider.voice_pipelines["touch_1"] = {"task": asyncio.current_task()}
     await _drive_pipeline(provider=provider, connection=_make_connection())
     assert "touch_1" not in provider.voice_pipelines
+
+
+async def test_run_voice_pipeline_keeps_a_newer_runs_state() -> None:
+    """An ending run does not remove the entry of a run started after it."""
+    provider = _make_provider()
+    newer = {"task": MagicMock()}
+    provider.voice_pipelines["touch_1"] = newer
+    await _drive_pipeline(provider=provider, connection=_make_connection())
+    assert provider.voice_pipelines["touch_1"] is newer
 
 
 async def test_run_voice_pipeline_forwards_tts_voice_in_audio_output() -> None:
@@ -120,21 +131,64 @@ async def test_run_voice_pipeline_forwards_tts_voice_in_audio_output() -> None:
 
 
 async def test_run_voice_pipeline_catches_cancelled_error() -> None:
-    """A CancelledError during pipeline execution is logged + finished."""
+    """A cancelled run still reports the end, then propagates the cancel."""
     provider = _make_provider()
     connection = _make_connection()
 
     async def _cancel(*args, **kwargs):
         raise asyncio.CancelledError
 
-    await _drive_pipeline(
-        provider=provider,
-        connection=connection,
-        pipeline_side_effect=_cancel,
-    )
+    with pytest.raises(asyncio.CancelledError):
+        await _drive_pipeline(
+            provider=provider,
+            connection=connection,
+            pipeline_side_effect=_cancel,
+        )
     # The finished message still goes out
     msg = connection.send_message.call_args.args[0]
     assert msg["type"] == "habitron/voice_pipeline_finished"
+
+
+async def test_run_voice_pipeline_cancel_stops_tts_streaming() -> None:
+    """Cancelling the run also cancels the TTS streaming task."""
+    provider = _make_provider()
+    spawned: list[asyncio.Task] = []
+
+    class _EndlessStream:
+        async def async_stream_result(self):
+            await asyncio.Event().wait()
+            yield b""
+
+    def _spawn(coro):
+        spawned.append(asyncio.ensure_future(coro))
+        return spawned[-1]
+
+    provider.hass.async_create_task = MagicMock(side_effect=_spawn)
+
+    async def _tts_then_cancel(*args, **kwargs):
+        kwargs["event_callback"](
+            PipelineEvent(
+                type=PipelineEventType.TTS_END,
+                data={"tts_output": {"token": "t"}},
+            )
+        )
+        await asyncio.sleep(0)
+        raise asyncio.CancelledError
+
+    with (
+        patch(
+            "custom_components.habitron.ws_provider.voice_pipeline.tts.async_get_stream",
+            return_value=_EndlessStream(),
+        ),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await _drive_pipeline(
+            provider=provider,
+            connection=_make_connection(),
+            pipeline_side_effect=_tts_then_cancel,
+        )
+    await asyncio.sleep(0)
+    assert spawned[0].cancelled()
 
 
 async def test_run_voice_pipeline_catches_generic_exception() -> None:

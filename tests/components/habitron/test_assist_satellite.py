@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from habitron_client import SmartController
+import pytest
 
 from custom_components.habitron.assist_satellite import HbtnAssistSat, async_setup_entry
 from homeassistant.components.assist_pipeline import PipelineEventType
@@ -11,6 +12,7 @@ from homeassistant.components.assist_pipeline import PipelineEventType
 # integration source's own import.
 from homeassistant.components.assist_satellite.entity import AssistSatelliteState  # pylint: disable=home-assistant-component-root-import
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 
 def _make_touch_module(uid: str = "MOD-T") -> MagicMock:
@@ -37,7 +39,7 @@ def _make_provider() -> MagicMock:
 def _make_sat(hass: HomeAssistant | None = None) -> HbtnAssistSat:
     """Construct an HbtnAssistSat with all dependencies stubbed."""
     fake_hass = hass if hass is not None else MagicMock()
-    sat = HbtnAssistSat(fake_hass, _make_touch_module(), _make_provider())
+    sat = HbtnAssistSat(_make_touch_module(), _make_provider())
     sat.hass = fake_hass
     sat.entity_id = "assist_satellite.touch_1"
     return sat
@@ -106,6 +108,15 @@ async def test_async_announce_with_preannounce_sends_both_messages() -> None:
     with patch("asyncio.sleep", new=AsyncMock()):
         await sat.async_announce(announcement)
     assert sat._provider.async_send_json_message.await_count == 2
+
+
+async def test_async_announce_without_player_raises() -> None:
+    """Without the panel's media player the announcement fails visibly."""
+    sat = _make_sat()
+    sat._provider.media_players = {}
+    with pytest.raises(HomeAssistantError) as err:
+        await sat.async_announce(MagicMock())
+    assert err.value.translation_key == "panel_player_missing"
 
 
 async def test_async_get_configuration_returns_de_wake_word() -> None:
@@ -253,7 +264,6 @@ async def test_async_setup_entry_creates_satellite_per_touch_module(
     await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
     assert len(added) == 1
     assert isinstance(added[0], HbtnAssistSat)
-    assert provider.assist_satellites["touch_1_5"] is added[0]
 
 
 async def test_async_setup_entry_short_circuits_without_provider(
@@ -271,3 +281,23 @@ async def test_async_setup_entry_short_circuits_without_provider(
     added: list = []
     await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
     assert added == []
+
+
+async def test_provider_registration_follows_entity_lifecycle() -> None:
+    """The satellite registers on add and leaves the provider on removal."""
+    sat = _make_sat()
+    with (
+        patch(
+            "homeassistant.helpers.entity.Entity.async_added_to_hass",
+            new=AsyncMock(),
+        ),
+        patch(
+            "homeassistant.helpers.entity.Entity.async_will_remove_from_hass",
+            new=AsyncMock(),
+        ),
+        patch("custom_components.habitron.ws_provider.entity.async_dispatcher_connect"),
+    ):
+        await sat.async_added_to_hass()
+        sat._provider.register_assist_satellite.assert_called_once_with(sat)
+        await sat.async_will_remove_from_hass()
+    sat._provider.unregister_assist_satellite.assert_called_once_with(sat)

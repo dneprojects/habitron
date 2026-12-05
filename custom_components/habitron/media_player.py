@@ -6,7 +6,7 @@ from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
-from aiohttp import ClientError, ClientSession
+from aiohttp import ClientError
 from habitron_client import SmartController
 
 from homeassistant.components import media_source
@@ -19,6 +19,7 @@ from homeassistant.components.media_player import (
     MediaType,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
@@ -26,7 +27,9 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from ._helpers import hbtn_device_info
+from .const import DOMAIN
 from .coordinator import HabitronConfigEntry
+from .ws_provider.entity import HbtnPanelEntity
 
 PARALLEL_UPDATES = 1
 
@@ -70,7 +73,7 @@ async def async_setup_entry(
 
     # Create a media player entity for each 'Smart Controller Touch' module.
     new_devices = [
-        HbtnMediaPlayer(hbt_module, provider, hass)
+        HbtnMediaPlayer(hbt_module, provider)
         for hbt_module in coordinator.router.modules
         if isinstance(hbt_module, SmartController)
         and hbt_module.mod_type == "Smart Controller Touch"
@@ -82,11 +85,10 @@ async def async_setup_entry(
 
 
 # RestoreEntity stores state between Home Assistant restarts
-class HbtnMediaPlayer(MediaPlayerEntity, RestoreEntity):
+class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
     """Representation of a Habitron client as a media player."""
 
     _attr_has_entity_name = True
-    _attr_name = "Player"
     _attr_should_poll = False
     _attr_translation_key = "habitron_speaker"
 
@@ -94,13 +96,11 @@ class HbtnMediaPlayer(MediaPlayerEntity, RestoreEntity):
         self,
         module: SmartController,
         provider: HabitronWebRTCProvider,
-        hass: HomeAssistant,
     ) -> None:
         """Initialize the media player."""
         self._module: SmartController = module
         self._provider = provider
         self._stream_name: str = module.stream_name
-        self._hass = hass
         self._attr_unique_id = f"{self._module.uid}_media_player"
         self._attr_device_info = hbtn_device_info(self._module.uid)
         self._attr_state = MediaPlayerState.OFF
@@ -114,7 +114,6 @@ class HbtnMediaPlayer(MediaPlayerEntity, RestoreEntity):
         self._pre_mute_volume: float = 0.3
 
         self._source_player_entity_id: str | None = None
-        self._internal_auth_token: str
         self._track_mode: str = "single"  # 'single' or 'multi'
         self._poll_remove: Callable[[], None] | None = None
 
@@ -128,7 +127,7 @@ class HbtnMediaPlayer(MediaPlayerEntity, RestoreEntity):
         await super().async_added_to_hass()
         # Register the media player with the WebSocket provider.
         self._provider.register_media_player(self)
-        _LOGGER.info("Habitron media player %s added", self.name)
+        _LOGGER.info("Habitron media player %s added", self.entity_id)
 
         # Restore previous state
         last_state = await self.async_get_last_state()
@@ -139,6 +138,12 @@ class HbtnMediaPlayer(MediaPlayerEntity, RestoreEntity):
                 self._attr_volume_level = vol
             if muted is not None:
                 self._attr_is_volume_muted = muted
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop the metadata polling and leave the provider."""
+        await self._stop_proxy_polling()
+        self._provider.unregister_media_player(self)
+        await super().async_will_remove_from_hass()
 
     # Dynamic supported_features based on track mode
     @property
@@ -171,33 +176,6 @@ class HbtnMediaPlayer(MediaPlayerEntity, RestoreEntity):
             )
 
         return base_features
-
-    async def get_token(self) -> None:
-        """Get an internal Home Assistant auth token for API calls."""
-        owner = await self.hass.auth.async_get_owner()
-        if not owner:
-            _LOGGER.error("Could not get owner to create internal auth token")
-            return
-        refresh_token = await self.hass.auth.async_create_refresh_token(
-            owner, "habitron-login"
-        )
-        self._internal_auth_token = self.hass.auth.async_create_access_token(
-            refresh_token, "habitron_media_player"
-        )
-
-    async def _async_resolve_tts_url(
-        self, session: ClientSession, url: str, payload: dict[str, Any]
-    ) -> str | int | None:
-        """Make the API call to resolve the TTS URL."""
-        headers = {"Authorization": f"Bearer {self._internal_auth_token}"}
-        async with session.post(url, json=payload, headers=headers) as response:
-            if response.status == 200:
-                data = await response.json()
-                resolved_path: str | None = data.get("path")
-                _LOGGER.info("Successfully resolved TTS path: %s", resolved_path)
-                return resolved_path
-            # Return status code for error handling (e.g., 401 Unauthorized)
-            return response.status
 
     async def async_play_media(
         self,
@@ -237,9 +215,6 @@ class HbtnMediaPlayer(MediaPlayerEntity, RestoreEntity):
         async with self._play_request_lock:
             # Resolve URL and metadata
             media_url = await self._process_media_id(media_id)
-            if not media_url:
-                _LOGGER.error("[%s] Could not resolve media_id", self.entity_id)
-                return
 
             metadata = await self._extract_metadata(media_id, kwargs)
             metadata["track_mode"] = self._track_mode
@@ -328,14 +303,13 @@ class HbtnMediaPlayer(MediaPlayerEntity, RestoreEntity):
             "origin": "Music Assistant",
         }
 
-        # Send the play_media command via WebSocket
-        await self._provider.async_send_json_message(
-            self._stream_name,
-            {
-                "type": "habitron/update_metadata",
-                "payload": payload,
-            },
-        )
+        try:
+            await self._provider.async_send_json_message(
+                self._stream_name,
+                {"type": "habitron/update_metadata", "payload": payload},
+            )
+        except HomeAssistantError:
+            await self._stop_proxy_polling()
 
     async def _stop_proxy_polling(self) -> None:
         """Beende das Polling, falls aktiv."""
@@ -511,12 +485,12 @@ class HbtnMediaPlayer(MediaPlayerEntity, RestoreEntity):
                 resolved_media = await media_source.async_resolve_media(
                     self.hass, media_id, self.entity_id
                 )
-            except Exception:
-                _LOGGER.exception(
-                    "Error while resolving media_source URL '%s'",
-                    media_id,
-                )
-                return ""
+            except HomeAssistantError as err:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="media_not_resolvable",
+                    translation_placeholders={"media_id": media_id},
+                ) from err
 
             url = resolved_media.url
             _LOGGER.info("[%s] Resolved media_source URL to: %s", self.entity_id, url)
@@ -740,7 +714,8 @@ class HbtnMediaPlayer(MediaPlayerEntity, RestoreEntity):
     ) -> tuple[bytes | None, str | None]:
         """Serve album art. Returns (content, content_type)."""
         image_url = self._attr_media_image_url
-        if not image_url:
+        current = self._current_item
+        if not image_url or current is None or current.media_id != media_content_id:
             return None, None
         return await self._async_fetch_image(image_url)
 

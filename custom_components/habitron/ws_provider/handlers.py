@@ -21,6 +21,7 @@ from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
+from ..const import DOMAIN
 from .provider import loaded_providers
 from .voice_pipeline import run_voice_pipeline
 
@@ -29,6 +30,16 @@ if TYPE_CHECKING:
 
 
 _LOGGER = logging.getLogger(__name__)
+
+# Bounds the buffered audio when the pipeline stalls.
+AUDIO_QUEUE_SIZE = 256
+
+
+def _snapshot_failed() -> HomeAssistantError:
+    """Return the error for a snapshot the panel could not deliver."""
+    return HomeAssistantError(
+        translation_domain=DOMAIN, translation_key="webrtc_snapshot_failed"
+    )
 
 
 @callback
@@ -63,13 +74,16 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
     @callback
     def _async_on_ws_disconnect(
-        provider: HabitronWebRTCProvider, stream_name: str
+        provider: HabitronWebRTCProvider,
+        stream_name: str,
+        connection: ActiveConnection,
     ) -> None:
         """Handle client disconnection and clean up resources."""
+        # A reconnect may already have replaced this connection.
+        if provider.active_ws_connections.get(stream_name) is not connection:
+            return
         _LOGGER.info("Client for stream '%s' disconnected", stream_name)
-        provider.active_ws_connections.pop(
-            stream_name, None
-        )  # Remove connection reference
+        provider.async_set_connection(stream_name, None)
 
         # Cancel any ongoing voice pipeline for this client
         if pipeline_data := provider.voice_pipelines.pop(stream_name, None):
@@ -194,7 +208,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         # first ``handle_voice_audio_chunk`` call, even if it arrives
         # before the task body runs.
         context = connection.context(msg)
-        audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue(AUDIO_QUEUE_SIZE)
         playback_finished_event = asyncio.Event()
         task = provider.hass.async_create_background_task(
             run_voice_pipeline(
@@ -242,8 +256,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         # Put the decoded audio data into the queue
         if queue := pipeline_data.get("queue"):
             try:
-                audio_data = base64.b64decode(msg["payload"])
-                await queue.put(audio_data)
+                queue.put_nowait(base64.b64decode(msg["payload"]))
             except TypeError, ValueError:
                 _LOGGER.error("Failed to decode base64 audio chunk for %s", stream_name)
             except asyncio.QueueFull:
@@ -364,7 +377,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 other is not provider
                 and other.active_ws_connections.get(stream_name) is connection
             ):
-                other.active_ws_connections.pop(stream_name)
+                other.async_set_connection(stream_name, None)
         module = provider.module_by_stream(stream_name)
         if module and client_version != "unknown":
             # Only a version the client actually names is worth keeping: a
@@ -377,10 +390,10 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                     "Stream '%s' re-registered by new client, disconnecting old one",
                     stream_name,
                 )
-        provider.active_ws_connections[stream_name] = connection
+        provider.async_set_connection(stream_name, connection)
         # Register disconnect handler
         connection.subscriptions[msg["id"]] = lambda: _async_on_ws_disconnect(
-            provider, stream_name
+            provider, stream_name, connection
         )
         connection.send_result(msg["id"])  # Acknowledge registration
         _LOGGER.info(
@@ -452,7 +465,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             )
             send_message(candidate)
         # Otherwise, store it temporarily until the answer is processed
-        else:
+        elif session_id in provider.session_to_stream_map:
             _LOGGER.debug("Queueing WebRTC candidate for session %s", session_id)
             provider.pending_candidates.setdefault(session_id, []).append(candidate)
         connection.send_result(msg["id"])  # Acknowledge
@@ -486,9 +499,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                     request_id,
                     error_msg,
                 )
-                data["future"].set_exception(
-                    HomeAssistantError(f"Snapshot failed on client: {error_msg}")
-                )
+                data["future"].set_exception(_snapshot_failed())
             elif "data" in msg:
                 # Decode base64 data and set result
                 try:
@@ -505,18 +516,14 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                         request_id,
                         e,
                     )
-                    data["future"].set_exception(
-                        HomeAssistantError(f"Failed to decode snapshot: {e}")
-                    )
+                    data["future"].set_exception(_snapshot_failed())
             else:
                 # No data and no error - treat as failure
                 _LOGGER.error(
                     "Snapshot result for request %s missing data and error",
                     request_id,
                 )
-                data["future"].set_exception(
-                    HomeAssistantError("Snapshot result missing data and error")
-                )
+                data["future"].set_exception(_snapshot_failed())
         else:
             _LOGGER.warning(
                 "Received snapshot result for unknown or completed request %s",
@@ -578,10 +585,11 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             )
             # Send success result to the client
             connection.send_result(msg["id"])
-        except Exception as e:
-            # Handle any errors during the announcement process
+        except HomeAssistantError:
             _LOGGER.exception("Error processing call_announcement for %s", stream_name)
-            connection.send_result(msg["id"], {"success": False, "error": str(e)})
+            connection.send_result(
+                msg["id"], {"success": False, "error": "announcement_failed"}
+            )
 
     @websocket_api.websocket_command(
         {

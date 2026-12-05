@@ -3,12 +3,14 @@
 from collections.abc import Awaitable, Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from habitron_client import HbtnCommand, Module, Router
+from habitron_client import HabitronTimeoutError, HbtnCommand, Module, Router
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron.const import DOMAIN
 from custom_components.habitron.notify import HbtnGSMMessage, async_setup_entry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 
@@ -19,34 +21,27 @@ def _gsm_module() -> Module:
     return module
 
 
-def _client() -> MagicMock:
-    return AsyncMock()
+def _coordinator() -> MagicMock:
+    coordinator = MagicMock()
+    coordinator.client = AsyncMock()
+    return coordinator
 
 
 def test_gsm_message_unique_id() -> None:
-    """The SMS entity exposes a stable unique id derived from the number."""
+    """The SMS entity's unique id is keyed by the stable number index."""
     module = _gsm_module()
-    entity = HbtnGSMMessage(module, module.gsm_numbers[0], _client())
-    assert entity.unique_id == "MOD-GSM_sms_01701234"
+    entity = HbtnGSMMessage(module, module.gsm_numbers[0], _coordinator())
+    assert entity.unique_id == "MOD-GSM_sms_1"
     assert entity.name == "SMS 0170 1234"
 
 
 async def test_gsm_message_sends_known_message() -> None:
     """A stored message name is resolved and sent as an SMS."""
-    client = _client()
+    coordinator = _coordinator()
     module = _gsm_module()
-    entity = HbtnGSMMessage(module, module.gsm_numbers[0], client)
+    entity = HbtnGSMMessage(module, module.gsm_numbers[0], coordinator)
     await entity.async_send_message("Alarm")
-    client.send_sms.assert_awaited_with(5, 3, 1)
-
-
-async def test_gsm_message_unknown_text_skipped() -> None:
-    """A free-text message that is not a stored entry is skipped."""
-    client = _client()
-    module = _gsm_module()
-    entity = HbtnGSMMessage(module, module.gsm_numbers[0], client)
-    await entity.async_send_message("free text")
-    client.send_sms.assert_not_awaited()
+    coordinator.client.send_sms.assert_awaited_with(5, 3, 1)
 
 
 async def test_async_setup_entry_builds_sms_entities(hass: HomeAssistant) -> None:
@@ -56,7 +51,6 @@ async def test_async_setup_entry_builds_sms_entities(hass: HomeAssistant) -> Non
     router.modules = [module]
     entry = MagicMock()
     entry.runtime_data.router = router
-    entry.runtime_data.client = _client()
 
     added: list = []
     # The platform registers its two entity services on setup; called directly
@@ -85,7 +79,7 @@ async def test_send_message_service_reaches_bus(
     _entry, client = await real_setup(router)
 
     entity_id = er.async_get(hass).async_get_entity_id(
-        "notify", DOMAIN, "MOD-GSM_sms_01701234"
+        "notify", DOMAIN, "MOD-GSM_sms_1"
     )
     assert entity_id is not None
 
@@ -97,3 +91,77 @@ async def test_send_message_service_reaches_bus(
     )
     # "Alarm" -> stored message id 3; SMS contact id 1.
     client.send_sms.assert_awaited_once_with(5, 3, 1)
+
+
+async def test_unknown_text_is_rejected(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """Free text that is no stored message fails the action instead of vanishing."""
+    router = Router(uid="rt_1")
+    router.modules = [_gsm_module()]
+    _entry, client = await real_setup(router)
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "notify", DOMAIN, "MOD-GSM_sms_1"
+    )
+
+    with pytest.raises(ServiceValidationError) as err:
+        await hass.services.async_call(
+            "notify",
+            "send_message",
+            {"entity_id": entity_id, "message": "free text"},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "unknown_stored_message"
+    client.send_sms.assert_not_awaited()
+
+
+async def test_bus_error_is_translated(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """A failing SMS command surfaces as a translated error."""
+    router = Router(uid="rt_1")
+    router.modules = [_gsm_module()]
+    _entry, client = await real_setup(router)
+    client.send_sms.side_effect = HabitronTimeoutError("no answer")
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "notify", DOMAIN, "MOD-GSM_sms_1"
+    )
+
+    with pytest.raises(HomeAssistantError) as err:
+        await hass.services.async_call(
+            "notify",
+            "send_message",
+            {"entity_id": entity_id, "message": "Alarm"},
+            blocking=True,
+        )
+
+    assert err.value.translation_key == "command_failed"
+
+
+async def test_sms_unique_id_migrated_keeping_entity_id(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """An SMS target keyed by its number text moves to the index, same entity_id."""
+    registry = er.async_get(hass)
+    old = registry.async_get_or_create(
+        "notify",
+        DOMAIN,
+        "MOD-GSM_sms_01701234",
+        suggested_object_id="gsm_sms_0170_1234",
+    )
+    router = Router(uid="rt_1")
+    router.modules = [_gsm_module()]
+
+    await real_setup(router)
+
+    assert (
+        registry.async_get_entity_id("notify", DOMAIN, "MOD-GSM_sms_01701234") is None
+    )
+    assert registry.async_get_entity_id("notify", DOMAIN, "MOD-GSM_sms_1") == (
+        old.entity_id
+    )
+    assert hass.states.get(old.entity_id) is not None
