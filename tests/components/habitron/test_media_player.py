@@ -16,7 +16,9 @@ from homeassistant.components.media_player import (
     MediaPlayerEntityFeature,
     MediaPlayerState,
 )
+from homeassistant.components.media_source import Unresolvable
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 
 from .conftest import class_attr
 
@@ -58,7 +60,7 @@ def _make_player(hass: HomeAssistant | None = None) -> HbtnMediaPlayer:
     mod = _make_touch_module()
     provider = _make_provider()
     fake_hass = hass if hass is not None else MagicMock()
-    player = HbtnMediaPlayer(mod, provider, fake_hass)
+    player = HbtnMediaPlayer(mod, provider)
     player.hass = fake_hass
     # ``entity_id`` is None by default outside HA; some helpers log it.
     player.entity_id = "media_player.test"
@@ -121,52 +123,6 @@ async def test_async_added_to_hass_no_last_state_keeps_defaults() -> None:
     ):
         await player.async_added_to_hass()
     assert player._attr_volume_level == 0.3  # default
-
-
-async def test_get_token_seeds_internal_auth_token() -> None:
-    """get_token populates the internal auth token from hass.auth."""
-    player = _make_player()
-    owner = MagicMock()
-    player.hass.auth.async_get_owner = AsyncMock(return_value=owner)
-    refresh = MagicMock()
-    player.hass.auth.async_create_refresh_token = AsyncMock(return_value=refresh)
-    player.hass.auth.async_create_access_token = MagicMock(return_value="TOK")
-    await player.get_token()
-    assert player._internal_auth_token == "TOK"
-
-
-async def test_get_token_logs_error_when_owner_missing() -> None:
-    """When no owner is found, ``get_token`` logs an error and returns."""
-    player = _make_player()
-    player.hass.auth.async_get_owner = AsyncMock(return_value=None)
-    await player.get_token()
-
-
-async def test_async_resolve_tts_url_returns_path_on_success() -> None:
-    """A 200 response returns the resolved TTS path."""
-    player = _make_player()
-    player._internal_auth_token = "tok"
-    session = MagicMock()
-    response = MagicMock()
-    response.status = 200
-    response.json = AsyncMock(return_value={"path": "/api/tts/foo"})
-    session.post.return_value.__aenter__ = AsyncMock(return_value=response)
-    session.post.return_value.__aexit__ = AsyncMock()
-    out = await player._async_resolve_tts_url(session, "http://x", {})
-    assert out == "/api/tts/foo"
-
-
-async def test_async_resolve_tts_url_returns_status_on_error() -> None:
-    """A non-200 response returns the status code."""
-    player = _make_player()
-    player._internal_auth_token = "tok"
-    session = MagicMock()
-    response = MagicMock()
-    response.status = 401
-    session.post.return_value.__aenter__ = AsyncMock(return_value=response)
-    session.post.return_value.__aexit__ = AsyncMock()
-    out = await player._async_resolve_tts_url(session, "http://x", {})
-    assert out == 401
 
 
 # ---------- async_play_media + queue management ----------
@@ -248,18 +204,6 @@ async def test_async_play_media_play_mode_inserts_and_forces_play() -> None:
     # Old current moved to history; new item now playing
     assert any(it.media_id == "old" for it in player._history)
     player._send_item_to_client.assert_awaited()
-
-
-async def test_async_play_media_unresolvable_id_logs_and_returns() -> None:
-    """A blank resolved URL aborts the play_media flow."""
-
-    player = _make_player()
-    player._process_media_id = AsyncMock(return_value="")
-    player._extract_metadata = AsyncMock()
-    player.async_write_ha_state = MagicMock()
-    await player.async_play_media("music", "bad-id", enqueue=MediaPlayerEnqueue.REPLACE)
-    # No queue items were added
-    assert player._queue == []
 
 
 async def test_async_play_media_resolver_exception_propagates() -> None:
@@ -509,15 +453,18 @@ async def test_process_media_id_absolute_resolved_url_passes_through() -> None:
     assert out == "http://radio/stream.mp3"
 
 
-async def test_process_media_id_resolution_failure_returns_empty() -> None:
-    """An exception during resolution returns an empty string."""
+async def test_process_media_id_resolution_failure_raises() -> None:
+    """An unresolvable media id raises a translated error."""
     player = _make_player()
-    with patch(
-        "custom_components.habitron.media_player.media_source.async_resolve_media",
-        new=AsyncMock(side_effect=RuntimeError("boom")),
+    with (
+        patch(
+            "custom_components.habitron.media_player.media_source.async_resolve_media",
+            new=AsyncMock(side_effect=Unresolvable("boom")),
+        ),
+        pytest.raises(HomeAssistantError) as err,
     ):
-        out = await player._process_media_id("media-source://x")
-    assert out == ""
+        await player._process_media_id("media-source://x")
+    assert err.value.translation_key == "media_not_resolvable"
 
 
 async def test_process_media_id_passthrough_for_direct_url() -> None:
@@ -818,12 +765,24 @@ async def test_async_get_browse_image_returns_none_without_url() -> None:
 
 
 async def test_async_get_browse_image_delegates_to_fetch_image() -> None:
-    """A populated image_url delegates to ``_async_fetch_image``."""
+    """The current item's browse image is the current artwork."""
     player = _make_player()
     player._attr_media_image_url = "http://art.png"
+    player._current_item = QueueItem("id", "music", "http://x", {})
     player._async_fetch_image = AsyncMock(return_value=(b"img", "image/png"))
     out = await player.async_get_browse_image("music", "id")
     assert out == (b"img", "image/png")
+
+
+async def test_async_get_browse_image_other_item_has_no_image() -> None:
+    """Other browse items do not get the current track's artwork."""
+    player = _make_player()
+    player._attr_media_image_url = "http://art.png"
+    player._current_item = QueueItem("id", "music", "http://x", {})
+    player._async_fetch_image = AsyncMock()
+    out = await player.async_get_browse_image("music", "other")
+    assert out == (None, None)
+    player._async_fetch_image.assert_not_awaited()
 
 
 # ---------- update_from_client state machine ----------
@@ -922,3 +881,52 @@ async def test_async_setup_entry_short_circuits_without_provider(
     added: list = []
     await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
     assert added == []
+
+
+async def test_removal_stops_polling_and_leaves_provider() -> None:
+    """Removing the entity cancels the metadata timer and unregisters it."""
+    player = _make_player()
+    unsub = MagicMock()
+    player._poll_remove = unsub
+    with patch(
+        "homeassistant.helpers.entity.Entity.async_will_remove_from_hass",
+        new=AsyncMock(),
+    ):
+        await player.async_will_remove_from_hass()
+    unsub.assert_called_once()
+    assert player._poll_remove is None
+    player._provider.unregister_media_player.assert_called_once_with(player)
+
+
+async def test_poll_stops_when_panel_is_gone() -> None:
+    """The metadata poll ends instead of raising once the panel disconnects."""
+    player = _make_player()
+    player._attr_state = MediaPlayerState.PLAYING
+    unsub = MagicMock()
+    player._poll_remove = unsub
+    player._get_mass_proxy_entity_id = MagicMock(return_value="media_player.ma")
+    player.hass.states.get = MagicMock(return_value=MagicMock(attributes={}))
+    player._provider.async_send_json_message = AsyncMock(
+        side_effect=HomeAssistantError("gone")
+    )
+    await player._poll_ma_metadata(None)
+    unsub.assert_called_once()
+
+
+async def test_play_media_with_panel_offline_raises() -> None:
+    """Playing on a disconnected panel fails the action."""
+    player = _make_player()
+    player.async_write_ha_state = MagicMock()
+    player._process_media_id = AsyncMock(return_value="http://media/track.mp3")
+    player._extract_metadata = AsyncMock(return_value={})
+    player._provider.async_send_json_message = AsyncMock(
+        side_effect=HomeAssistantError("gone")
+    )
+    with (
+        patch(
+            "custom_components.habitron.media_player.async_track_time_interval",
+            return_value=MagicMock(),
+        ),
+        pytest.raises(HomeAssistantError),
+    ):
+        await player.async_play_media("music", "http://media/track.mp3")

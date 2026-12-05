@@ -80,8 +80,9 @@ async def run_voice_pipeline(
             stream_name,
         )
 
+    last_err = ""
+    tts_task: asyncio.Task[None] | None = None
     try:
-        last_err = ""
 
         async def audio_stream() -> AsyncIterator[bytes]:
             """Yield audio chunks for the pipeline, starting with a WAV header."""
@@ -114,7 +115,6 @@ async def run_voice_pipeline(
                     break
                 yield chunk
 
-        tts_task: asyncio.Task[None] | None = None  # Task for streaming TTS audio back
         tts_was_streamed = False
 
         @callback
@@ -122,7 +122,7 @@ async def run_voice_pipeline(
             """Handle pipeline events FOR TTS STREAMING ONLY."""
             # This callback is executed synchronously by the pipeline.
             nonlocal tts_task
-            _LOGGER.warning(
+            _LOGGER.debug(
                 "Provider event_callback received: %s for %s",
                 event.type,
                 stream_name,
@@ -251,6 +251,7 @@ async def run_voice_pipeline(
 
     except asyncio.CancelledError:
         _LOGGER.info("Voice pipeline task cancelled for stream '%s'", stream_name)
+        raise
     except Exception as err:
         _LOGGER.exception(
             "Unexpected error in voice pipeline for stream '%s'", stream_name
@@ -258,7 +259,12 @@ async def run_voice_pipeline(
         last_err = str(err)
     finally:
         _LOGGER.info("Voice pipeline for stream '%s' finished", stream_name)
-        provider.voice_pipelines.pop(stream_name, None)
+        if tts_task is not None and not tts_task.done():
+            tts_task.cancel()
+        # A newer run for this stream may already own the entry.
+        entry = provider.voice_pipelines.get(stream_name)
+        if entry is not None and entry["task"] is asyncio.current_task():
+            del provider.voice_pipelines[stream_name]
         connection.send_message(
             {"type": "habitron/voice_pipeline_finished", "error": last_err}
         )

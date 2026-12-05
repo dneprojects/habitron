@@ -4,7 +4,6 @@ from typing import cast
 
 from habitron_client import BusMember, Flag, Module, Router, decode_module_faults
 
-# Import the device class from the component that you want to support
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
@@ -13,11 +12,17 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import async_subscribe_member, hbtn_device_info
-from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
+from ._helpers import (
+    HbtnAreaMixin,
+    async_subscribe_member,
+    deviating_area_id,
+    hbtn_device_info,
+)
+from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, SIGNAL_SATELLITE_LISTENING
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_BINARY_SENSORS, SeaBinarySensor, SeaConfigEntry
 
@@ -40,56 +45,52 @@ async def async_setup_entry(
         return
     coordinator = entry.runtime_data
     hbtn_rt = coordinator.router
-    hbtn_cord = coordinator
+
+    area_reg = ar.async_get(hass)
+    area_ids = {
+        area.nmbr: area_reg.async_get_or_create(area.name).id for area in hbtn_rt.areas
+    }
+    # Stamp a deviating area only on first creation, so user moves survive reloads.
+    known_unique_ids = {
+        registered.unique_id
+        for registered in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+    }
 
     new_devices: list[BinarySensorEntity] = []
     for hbt_module in hbtn_rt.modules:
         for mod_input in hbt_module.inputs:
             if abs(mod_input.type) == 2:  # switch
-                new_devices.append(
-                    InputSwitchPush(mod_input, hbt_module, hbtn_cord, len(new_devices))
+                switch = InputSwitchPush(
+                    mod_input, hbt_module, coordinator, len(new_devices)
                 )
+                if switch.unique_id not in known_unique_ids:
+                    switch.set_initial_area(
+                        deviating_area_id(mod_input.area, hbt_module.area, area_ids)
+                    )
+                new_devices.append(switch)
         for mod_sensor in hbt_module.sensors:
             if mod_sensor.name == "Movement":
                 new_devices.append(
                     MotionSensorPush(
-                        mod_sensor, hbt_module, hbtn_cord, len(new_devices)
+                        mod_sensor, hbt_module, coordinator, len(new_devices)
                     )
                 )
             elif mod_sensor.name == "Rain":
                 new_devices.append(
-                    RainSensor(mod_sensor, hbt_module, hbtn_cord, len(new_devices))
+                    RainSensor(mod_sensor, hbt_module, coordinator, len(new_devices))
                 )
         if hbt_module.mod_type == "Smart Controller Touch":
             new_devices.append(ListeningStatusSensor(hbt_module))
-        new_devices.append(ModuleHealthSensor(hbt_module, hbtn_cord, len(new_devices)))
+        new_devices.append(
+            ModuleHealthSensor(hbt_module, coordinator, len(new_devices))
+        )
     for rt_stat in hbtn_rt.states:
-        new_devices.append(HbtnState(rt_stat, hbtn_rt, hbtn_cord, len(new_devices)))
+        new_devices.append(HbtnState(rt_stat, hbtn_rt, coordinator, len(new_devices)))
 
     if new_devices:
         async_add_entities(new_devices)
-
-    registry: er.EntityRegistry = er.async_get(hass)
-    area_reg = ar.async_get(hass)
-    area_ids = {
-        area.nmbr: area_reg.async_get_or_create(area.name).id for area in hbtn_rt.areas
-    }
-
-    for hbt_module in hbtn_rt.modules:
-        for mod_input in hbt_module.inputs:
-            if (
-                abs(mod_input.type) == 2
-                and mod_input.area > 0
-                and mod_input.area != hbt_module.area
-                and mod_input.area in area_ids
-            ):  # switch
-                entity_entry = registry.async_get_entity_id(
-                    "binary_sensor", DOMAIN, f"Mod_{hbt_module.uid}_in{mod_input.nmbr}"
-                )
-                if entity_entry:
-                    registry.async_update_entity(
-                        entity_entry, area_id=area_ids[mod_input.area]
-                    )
 
 
 class HbtnBinSensor(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
@@ -109,9 +110,7 @@ class HbtnBinSensor(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
         self.idx: int = idx
         self._sens_or_inpt: BusMember = sens_or_inpt
         self._module: Module = module
-        self._attr_name: str = sens_or_inpt.name
         self._nmbr: int = sens_or_inpt.nmbr
-        self._on_state: bool = False
         if sens_or_inpt.type < 0:
             # Entity will not show up
             self._attr_entity_registry_enabled_default = False
@@ -123,21 +122,10 @@ class HbtnBinSensor(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
         """Return information to link this entity with the correct device."""
         return hbtn_device_info(self._module.uid)
 
-    @property
-    def name(self) -> str:
-        """Return the display name of this switch."""
-        return self._attr_name
 
-    @property
-    def is_on(self) -> bool:
-        """Return status of output."""
-        return self._on_state
-
-
-class InputSwitch(HbtnBinSensor):
+class InputSwitch(HbtnAreaMixin, HbtnBinSensor):
     """Representation of habitron switch input entities."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "input_switch"
 
     def __init__(
@@ -149,13 +137,13 @@ class InputSwitch(HbtnBinSensor):
     ) -> None:
         """Initialize an InputSwitch, pass coordinator to CoordinatorEntity."""
         super().__init__(inp, module, coord, idx)
+        self._attr_name = inp.name
         self._attr_unique_id: str = f"{self._module.uid}_input_{self._nmbr}"
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        self._on_state = self._module.inputs[self._nmbr].value == 1
-        self.async_write_ha_state()
+    @property
+    def is_on(self) -> bool:
+        """Return whether the input is closed."""
+        return self._module.inputs[self._nmbr].value == 1
 
 
 class InputSwitchPush(InputSwitch):
@@ -164,9 +152,7 @@ class InputSwitchPush(InputSwitch):
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
         await super().async_added_to_hass()
-        async_subscribe_member(
-            self, self._sens_or_inpt, self._handle_coordinator_update
-        )
+        async_subscribe_member(self, self._sens_or_inpt, self.async_write_ha_state)
 
 
 class MotionSensor(HbtnBinSensor):
@@ -185,13 +171,11 @@ class MotionSensor(HbtnBinSensor):
         """Initialize motion sensor."""
         super().__init__(sensor, module, coord, idx)
         self._attr_unique_id = f"{self._module.uid}_motion"
-        self._attr_name = "Motion"
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        self._on_state = int(self._module.sensors[self._nmbr].value or 0) > 0
-        self.async_write_ha_state()
+    @property
+    def is_on(self) -> bool:
+        """Return whether motion is detected."""
+        return int(self._module.sensors[self._nmbr].value or 0) > 0
 
 
 class MotionSensorPush(MotionSensor):
@@ -200,9 +184,7 @@ class MotionSensorPush(MotionSensor):
     async def async_added_to_hass(self) -> None:
         """Run when this Entity has been added to HA."""
         await super().async_added_to_hass()
-        async_subscribe_member(
-            self, self._sens_or_inpt, self._handle_coordinator_update
-        )
+        async_subscribe_member(self, self._sens_or_inpt, self.async_write_ha_state)
 
 
 class RainSensor(HbtnBinSensor):
@@ -221,13 +203,11 @@ class RainSensor(HbtnBinSensor):
         """Initialize rain sensor."""
         super().__init__(sensor, module, coord, idx)
         self._attr_unique_id: str = f"{self._module.uid}_rain"
-        self._attr_name: str = "Rain"
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        self._on_state = self._module.sensors[self._nmbr].value == 74
-        self.async_write_ha_state()
+    @property
+    def is_on(self) -> bool:
+        """Return whether it rains."""
+        return self._module.sensors[self._nmbr].value == 74
 
 
 class HbtnState(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
@@ -249,7 +229,6 @@ class HbtnState(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
         self._state: Flag = state
         self._module: Module | Router = module
         self._nmb: int = state.nmbr
-        self._on_state: bool = False
         self._attr_unique_id: str = f"{self._module.uid}_state_{state.nmbr}"
         self._attr_name: str = state.name
         if state.type == TYPE_DIAG:
@@ -267,20 +246,9 @@ class HbtnState(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
         return hbtn_device_info(self._module.uid)
 
     @property
-    def name(self) -> str:
-        """Return the display name of this switch."""
-        return self._attr_name
-
-    @property
     def is_on(self) -> bool:
         """Return status of output."""
-        return self._on_state
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        self._on_state = self._state.value == 1
-        self.async_write_ha_state()
+        return self._state.value == 1
 
 
 class ModuleHealthSensor(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
@@ -341,32 +309,39 @@ class ModuleHealthSensor(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity)
 
 
 class ListeningStatusSensor(BinarySensorEntity):
-    """Representation of the speech satellite status."""
+    """On while the panel's assist satellite listens."""
 
     _attr_has_entity_name = True
-    _attr_name: str = "Listening Status"
     _attr_device_class = BinarySensorDeviceClass.SOUND
     _attr_translation_key = "listening_status"
+    _attr_should_poll = False
 
-    def __init__(
-        self,
-        module: Module,
-    ) -> None:
+    def __init__(self, module: Module) -> None:
         """Initialize."""
-        # Note: No 'super().__init__(...)' call to a coordinator
         self._module: Module = module
-        self._attr_is_on: bool = False  # Default state is off
+        self._attr_is_on: bool = False
         self._attr_unique_id: str = f"{self._module.uid}_listening_status"
-        self._stream_name = module.name.lower().replace(" ", "_")
+        self._stream_name: str = getattr(module, "stream_name", "")
 
     @property
     def device_info(self) -> DeviceInfo:
         """Return information to link this entity with the correct device."""
         return hbtn_device_info(self._module.uid)
 
-    # This method allows us to update the state from outside
+    async def async_added_to_hass(self) -> None:
+        """Follow the satellite's listening state."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_SATELLITE_LISTENING.format(self._stream_name),
+                self.set_listening_state,
+            )
+        )
+
+    @callback
     def set_listening_state(self, is_listening: bool) -> None:
-        """Update the sensor's state from the WebSocket handler."""
+        """Update the sensor's state from the satellite."""
         if self._attr_is_on != is_listening:
             self._attr_is_on = is_listening
             self.async_write_ha_state()

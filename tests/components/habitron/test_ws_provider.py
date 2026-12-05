@@ -146,10 +146,12 @@ async def test_async_send_json_message_forwards_to_active_connection() -> None:
     conn.send_message.assert_called_with({"type": "habitron/ping"})
 
 
-async def test_async_send_json_message_warns_for_unknown_stream() -> None:
-    """A message for an unknown stream logs a warning + returns silently."""
+async def test_async_send_json_message_raises_for_unknown_stream() -> None:
+    """A message for a panel that is not connected fails visibly."""
     provider = _make_provider()
-    await provider.async_send_json_message("ghost", {"type": "habitron/ping"})
+    with pytest.raises(HomeAssistantError) as err:
+        await provider.async_send_json_message("ghost", {"type": "habitron/ping"})
+    assert err.value.translation_key == "webrtc_no_active_client"
 
 
 async def test_async_broadcast_message_walks_every_connection() -> None:
@@ -232,8 +234,8 @@ async def test_async_handle_webrtc_offer_raises_when_stream_source_missing() -> 
         )
 
 
-async def test_async_handle_webrtc_offer_sends_empty_answer_when_no_client() -> None:
-    """No active client → an empty WebRTCAnswer is sent and the flow returns."""
+async def test_async_handle_webrtc_offer_sends_error_when_no_client() -> None:
+    """No active client → a WebRTCError is sent, not an empty answer."""
 
     provider = _make_provider()
     camera = _make_camera_with_stream()
@@ -242,8 +244,9 @@ async def test_async_handle_webrtc_offer_sends_empty_answer_when_no_client() -> 
         camera, "sdp", "sess-1", send_message
     )
     args = send_message.call_args.args
-    assert isinstance(args[0], WebRTCAnswer)
-    assert args[0].answer == ""
+    assert isinstance(args[0], WebRTCError)
+    assert args[0].code == "no_client"
+    assert provider.session_to_stream_map == {}
 
 
 async def test_async_handle_webrtc_offer_negotiates_successfully() -> None:
@@ -272,9 +275,14 @@ async def test_async_handle_webrtc_offer_negotiates_successfully() -> None:
     final = send_message.call_args.args[0]
     assert isinstance(final, WebRTCAnswer)
     assert final.answer == "answer-sdp"
-    # State maps were updated
+    # The session stays known until it is closed; the future is gone.
     assert provider.session_to_stream_map["sess-1"] == "touch_1"
     assert provider.webrtc_send_message_callbacks["sess-1"] is send_message
+    assert provider.webrtc_futures == {}
+
+    provider.async_close_session("sess-1")
+    assert provider.session_to_stream_map == {}
+    assert provider.webrtc_send_message_callbacks == {}
 
 
 async def test_async_handle_webrtc_offer_timeout_sends_error() -> None:
@@ -302,6 +310,9 @@ async def test_async_handle_webrtc_offer_timeout_sends_error() -> None:
     last = send_message.call_args.args[0]
     assert isinstance(last, WebRTCError)
     assert last.code == "timeout"
+    assert provider.session_to_stream_map == {}
+    assert provider.webrtc_send_message_callbacks == {}
+    assert provider.webrtc_futures == {}
 
 
 async def test_async_handle_webrtc_offer_drains_pending_candidates() -> None:
@@ -330,28 +341,42 @@ async def test_async_handle_webrtc_offer_drains_pending_candidates() -> None:
     send_message.assert_any_call(candidate)
 
 
-async def test_async_handle_webrtc_offer_wraps_inner_exception() -> None:
-    """Any other exception during negotiation is wrapped in HomeAssistantError."""
+async def test_async_handle_webrtc_offer_client_gone_sends_error() -> None:
+    """A client that vanishes during negotiation ends the session with an error."""
 
     provider = _make_provider()
     provider.active_ws_connections["touch_1"] = MagicMock()
     camera = _make_camera_with_stream()
     send_message = MagicMock()
 
-    with (
-        patch(
-            "custom_components.habitron.ws_provider.provider._filter_ipv6_candidates",
-            side_effect=RuntimeError("boom"),
-        ),
-        pytest.raises(HomeAssistantError),
+    with patch.object(
+        provider,
+        "async_send_json_message",
+        new=AsyncMock(side_effect=HomeAssistantError("gone")),
     ):
         await provider.async_handle_async_webrtc_offer(
             camera, "sdp", "sess-1", send_message
         )
-    # A WebRTCError was sent before the wrap
     last = send_message.call_args.args[0]
     assert isinstance(last, WebRTCError)
     assert last.code == "negotiation_failed"
+    assert provider.session_to_stream_map == {}
+    assert provider.webrtc_futures == {}
+
+
+async def test_async_close_session_cancels_pending_answer() -> None:
+    """Closing a session still waiting for an answer cancels the wait."""
+    provider = _make_provider()
+    fut = asyncio.get_running_loop().create_future()
+    provider.webrtc_futures["sess-1"] = fut
+    provider.session_to_stream_map["sess-1"] = "touch_1"
+    provider.pending_candidates["sess-1"] = [MagicMock()]
+
+    provider.async_close_session("sess-1")
+
+    assert fut.cancelled()
+    assert provider.pending_candidates == {}
+    assert provider.session_to_stream_map == {}
 
 
 # ---------- ICE candidate ----------
@@ -470,3 +495,21 @@ def test_async_register_websocket_handlers_registers_once_per_hass() -> None:
         provider.async_register_websocket_handlers()
         provider.async_register_websocket_handlers()
     mock_register.assert_called_once()
+
+
+def test_unregister_keeps_a_replacement_entity() -> None:
+    """Unregistering a removed entity leaves a newer one for the stream alone."""
+    provider = _make_provider()
+    old, new = MagicMock(stream_name="touch_1"), MagicMock(stream_name="touch_1")
+    provider.register_media_player(new)
+    provider.register_assist_satellite(new)
+
+    provider.unregister_media_player(old)
+    provider.unregister_assist_satellite(old)
+    assert provider.media_players["touch_1"] is new
+    assert provider.assist_satellites["touch_1"] is new
+
+    provider.unregister_media_player(new)
+    provider.unregister_assist_satellite(new)
+    assert provider.media_players == {}
+    assert provider.assist_satellites == {}

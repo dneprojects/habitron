@@ -138,6 +138,16 @@
         "name": "Gedimmter Ausgang"
       }
     },
+    "assist_satellite": {
+      "voice": {
+        "name": "Sprachassistent"
+      }
+    },
+    "camera": {
+      "camera": {
+        "name": "Kamera"
+      }
+    },
     "media_player": {
       "habitron_speaker": {
         "name": "Lautsprecher"
@@ -472,6 +482,7 @@
           "event_type": {
             "state": {
               "inactive": "Inaktiv",
+              "finger": "Finger erkannt",
               "single_press": "kurz gedrückt",
               "long_press_start": "Langer Druck begonnen",
               "long_press_end": "langer Tastendruck beendet",
@@ -678,17 +689,29 @@
     "update_timeout": {
       "message": "Zeitüberschreitung beim Abrufen des SmartHub-Status."
     },
-    "webrtc_negotiation_failed": {
-      "message": "WebRTC-Aushandlung fehlgeschlagen: {error}"
-    },
     "webrtc_no_active_client": {
       "message": "Kein aktiver Client für Stream {stream_name}."
     },
     "webrtc_snapshot_timeout": {
       "message": "Zeitüberschreitung bei der Snapshot-Anfrage."
     },
+    "webrtc_snapshot_failed": {
+      "message": "Das Panel konnte kein Standbild liefern."
+    },
     "webrtc_stream_source_unavailable": {
       "message": "Stream-Quelle nicht verfügbar."
+    },
+    "camera_off": {
+      "message": "Die Kamera ist ausgeschaltet."
+    },
+    "media_not_resolvable": {
+      "message": "{media_id} kann nicht abgespielt werden."
+    },
+    "panel_player_missing": {
+      "message": "Das Panel hat keinen Mediaplayer für die Durchsage."
+    },
+    "unknown_stored_message": {
+      "message": "\"{message}\" ist keine gespeicherte Meldung dieses Moduls."
     },
     "websocket_provider_missing": {
       "message": "WebSocket-Provider auf dem SmartHub nicht initialisiert."
@@ -774,10 +797,6 @@
   },
   "device_automation": {
     "trigger_type": {
-      "single_press": "{entity_name} kurz gedrückt",
-      "long_press_start": "{entity_name} langer Druck begonnen",
-      "long_press_end": "{entity_name} langer Tastendruck beendet",
-      "finger": "{entity_name} (Allgemein): Beliebiger Finger",
       "left_pinky": "User {entity_name}: Kleiner Finger links",
       "left_ring": "User {entity_name}: Ringfinger links",
       "left_middle": "User {entity_name}: Mittelfinger links",
