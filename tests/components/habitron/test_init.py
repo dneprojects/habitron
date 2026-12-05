@@ -41,14 +41,7 @@ from homeassistant.helpers import (
 from homeassistant.helpers.service_info.ssdp import ATTR_UPNP_UDN, SsdpServiceInfo
 from homeassistant.setup import async_setup_component
 
-from .const import (
-    MOCK_CONFIG_DATA as _DATA,
-    MOCK_HOST,
-    MOCK_MAC,
-    MOCK_NAME,
-    MOCK_UDN,
-    MOCK_UID,
-)
+from .const import MOCK_HOST, MOCK_MAC, MOCK_NAME, MOCK_UDN, MOCK_UID
 
 
 async def test_setup_entry(
@@ -97,69 +90,6 @@ async def test_migrate_v1_entry_renames_the_host_key(
     assert entry.version == 2
     assert entry.data == {CONF_HOST: MOCK_HOST, KEY_TOKEN: "tok"}
     assert entry.state is ConfigEntryState.LOADED
-
-
-_SENSOR_UIDS = {
-    "MOD-1_ekey_identifier": True,
-    "MOD-1_ekey_finger": True,
-    "MOD-1_ekey_finger_name": False,
-    "MOD-1_module_status": True,
-    "rt_1_timeout_0": True,
-    "MOD-1_logic_2": True,
-    "MOD-1_temperature": False,
-}
-
-
-@pytest.mark.parametrize(
-    ("components", "clears"),
-    [
-        pytest.param({"recorder"}, 1, id="recorder"),
-        pytest.param(set(), 0, id="no-recorder"),
-    ],
-)
-async def test_migration_clears_statistics_of_reshaped_sensors_once(
-    hass: HomeAssistant,
-    entity_registry: er.EntityRegistry,
-    setup_homeassistant: None,
-    mock_habitron_client: MagicMock,
-    mock_coordinator_setup: None,
-    mock_ws_provider: MagicMock,
-    mock_coordinator_refresh: AsyncMock,
-    components: set[str],
-    clears: int,
-) -> None:
-    """Sensors that lost their state class or empty unit start new statistics.
-
-    Without their old statistics the recorder has no metadata to compare the
-    new shape against, so it raises no repair issue for them.
-    """
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=MOCK_UID, version=2, minor_version=1, data=_DATA
-    )
-    entry.add_to_hass(hass)
-    entity_ids = {
-        unique_id: entity_registry.async_get_or_create(
-            "sensor", DOMAIN, unique_id, config_entry=entry
-        ).entity_id
-        for unique_id in _SENSOR_UIDS
-    }
-    hass.config.components.update(components)
-    instance = MagicMock()
-    with patch(
-        "custom_components.habitron.recorder.get_instance", return_value=instance
-    ):
-        assert await hass.config_entries.async_setup(entry.entry_id)
-        await hass.async_block_till_done()
-        assert await hass.config_entries.async_reload(entry.entry_id)
-        await hass.async_block_till_done()
-
-    assert entry.minor_version == 2
-    assert instance.async_clear_statistics.call_count == clears
-    assert [
-        call.args[0] for call in instance.async_clear_statistics.call_args_list
-    ] == [
-        [entity_ids[uid] for uid, cleared in _SENSOR_UIDS.items() if cleared]
-    ] * clears
 
 
 async def test_unload_entry(

@@ -27,6 +27,8 @@ rationale and implementation detail for each release.
 - Diagnostics redact the hub uid inside router and module ids; module fault
   issues are linked to the entry and removed with gone modules.
 - GSM notify unique id by number index, migrated in `async_setup_entry`.
+- Statistics fix (v2.3) 15 min after setup: counter/timeout units relabelled,
+  categorical sensors cleared, recorder repairs removed.
 
 ## v3.4.9b4
 

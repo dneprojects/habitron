@@ -1,20 +1,24 @@
 """The Habitron integration."""
 
 from collections.abc import Callable, Iterable
+from datetime import timedelta
 import logging
 import re
 from typing import Any, Final, cast
 
 from homeassistant.components import recorder
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.components.sensor import DOMAIN as SENSOR_DOMAIN
+from homeassistant.config_entries import ConfigEntryState, UpdateListenerType
 from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HassJob, HassJobType, HomeAssistant, callback
 from homeassistant.helpers import (
     config_validation as cv,
     device_registry as dr,
     entity_registry as er,
+    issue_registry as ir,
 )
 from homeassistant.helpers.device_registry import DeviceEntry
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA, SEA_ID
@@ -90,32 +94,56 @@ async def async_migrate_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -
             entry, data=data, version=2, minor_version=1
         )
     if entry.version == 2 and entry.minor_version < 2:
-        _async_clear_statistics_of_categorical_sensors(hass, entry)
         hass.config_entries.async_update_entry(entry, minor_version=2)
+    # A hub entry fixes its statistics after setup (v2.3), the SEA has none.
+    if (
+        entry.version == 2
+        and entry.minor_version < 3
+        and entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_SEA
+    ):
+        hass.config_entries.async_update_entry(entry, minor_version=3)
 
 
-# Sensors that lost their state class or their empty unit; the statistics
-# recorded under the old shape would raise a repair issue.
-_STATISTICS_RESET_RE: Final = re.compile(
-    r"_(?:ekey_identifier|ekey_finger|module_status|timeout_\d+|logic_\d+)$"
+# Long enough for the 5-minute statistics compile to have left the states
+# recorded before the update behind; they still carry the old shape.
+_STATISTICS_FIX_DELAY: Final = timedelta(minutes=15)
+
+# Sensors that lost their state class; their statistics are cleared.
+_STATE_CLASS_REMOVED_RE: Final = re.compile(
+    r"_(?:ekey_identifier|ekey_finger|module_status)$"
 )
+# Sensors whose "" unit became none; their statistics keep their history.
+_UNIT_REMOVED_RE: Final = re.compile(r"_(?:timeout|logic)_\d+$")
 
 
 @callback
-def _async_clear_statistics_of_categorical_sensors(
-    hass: HomeAssistant, entry: HabitronConfigEntry
-) -> None:
-    """Clear the long-term statistics of sensors whose shape changed."""
-    if "recorder" not in hass.config.components:
-        return
-    entity_ids = [
-        ent.entity_id
-        for ent in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
-        if ent.domain == Platform.SENSOR
-        and _STATISTICS_RESET_RE.search(ent.unique_id or "")
-    ]
-    if entity_ids:
-        recorder.get_instance(hass).async_clear_statistics(entity_ids)
+def _async_fix_statistics(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
+    """Align the statistics of reshaped sensors and drop the repairs they raised."""
+    if "recorder" in hass.config.components:
+        to_clear: list[str] = []
+        fixed: list[str] = []
+        instance = recorder.get_instance(hass)
+        for ent in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        ):
+            if ent.domain != Platform.SENSOR:
+                continue
+            if _STATE_CLASS_REMOVED_RE.search(ent.unique_id):
+                to_clear.append(ent.entity_id)
+            elif _UNIT_REMOVED_RE.search(ent.unique_id):
+                # Both are needed: the recorder skips a unit without a unit class.
+                instance.async_update_statistics_metadata(
+                    ent.entity_id, new_unit_class=None, new_unit_of_measurement=None
+                )
+            else:
+                continue
+            fixed.append(ent.entity_id)
+        if to_clear:
+            instance.async_clear_statistics(to_clear)
+        for entity_id in fixed:
+            for issue in ("units_changed", "state_class_removed"):
+                ir.async_delete_issue(hass, SENSOR_DOMAIN, f"{issue}_{entity_id}")
+    hass.config_entries.async_update_entry(entry, minor_version=3)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
@@ -139,7 +167,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
     provider.async_register_websocket_handlers()
 
     entry.runtime_data = coordinator
-    entry.async_on_unload(entry.add_update_listener(update_listener))
+    entry.async_on_unload(entry.add_update_listener(_reload_on_change(entry)))
+
+    if entry.version == 2 and entry.minor_version < 3:
+        entry.async_on_unload(
+            async_call_later(
+                hass,
+                _STATISTICS_FIX_DELAY,
+                HassJob(
+                    lambda _now: _async_fix_statistics(hass, entry),
+                    job_type=HassJobType.Callback,
+                    cancel_on_shutdown=True,
+                ),
+            )
+        )
 
     # Keep polling with all entities disabled, so the router repair issue can clear.
     entry.async_on_unload(coordinator.async_add_listener(_async_keep_polling))
@@ -198,11 +239,23 @@ async def async_remove_entry(hass: HomeAssistant, entry: HabitronConfigEntry) ->
     await async_remove_bindings(hass, entry.entry_id)
 
 
-async def update_listener(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
-    """Handle options update by reloading the config entry."""
-    # Reload unconditionally so host, interval and token changes are picked up
-    # via the normal setup path.
-    await hass.config_entries.async_reload(entry.entry_id)
+def _entry_config(entry: HabitronConfigEntry) -> tuple[Any, ...]:
+    """Return what a setup reads from the entry."""
+    return (dict(entry.data), dict(entry.options), entry.title)
+
+
+def _reload_on_change(
+    entry: HabitronConfigEntry,
+) -> UpdateListenerType:
+    """Return an update listener that reloads when the entry's config changed."""
+    loaded = _entry_config(entry)
+
+    async def update_listener(hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
+        """Reload, but not for a version or unique id change alone."""
+        if _entry_config(entry) != loaded:
+            await hass.config_entries.async_reload(entry.entry_id)
+
+    return update_listener
 
 
 def _async_cleanup_stale_devices(
