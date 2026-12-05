@@ -4,6 +4,30 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b3
+
+### Core review port
+Improvements of the closed core PR #174185, in three steps:
+- Fixes: initial sensor values in `async_added_to_hass`, host sensors subscribe
+  to their members, one bus and one host poll at setup, `local` kept on SSDP
+  updates, DNS failure as `host_not_found`, device removal and stale-device
+  cleanup only for devices off the bus, client closed on a failed setup.
+- HA 2026.12: None-returning entry methods with
+  `async_unload_platforms_or_raise`, probatio schemas, setup errors translated
+  inside the coordinator, router repair issue with a keep-polling listener,
+  `update_protocol_error`, tests on `pytest-homeassistant`.
+- Identity: entries bound to the hub LAN MAC (`wrong_hub`, `duplicate_hub`,
+  adoption at setup, address matching only for unbound entries), no fallback
+  ids, translated sensor names, icons in icons.json, one-time migration
+  (minor version 2) that clears the statistics of categorical sensors.
+
+### Button events and discovery
+`InputPressed` uses `ButtonEventType` (`long_press_start` instead of
+`long_press`); device triggers for `single_press` and `long_press_end` are no
+longer offered, stored ones still attach. Ekey events have no device class.
+Discovery is `habitron_client.discover_smarthubs` 2.7.0 (Smart Hub app protocol,
+UDP 7777).
+
 ## v3.4.9b2
 
 ### Error messages with their cause

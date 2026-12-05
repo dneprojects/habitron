@@ -3,6 +3,17 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b3
+- Beta. Needs Home Assistant 2026.12.
+- Changed: event type `long_press` is now `long_press_start`, for the new button triggers; automations on the event type need the new name.
+- Changed: the device triggers "short pressed" and "long press released" are no longer offered, use the button triggers; existing automations keep working.
+- Changed: a hub is identified by its LAN MAC; another hub at the stored address is not taken over.
+- Changed: translated sensor names; memory and disk usage are diagnostic sensors.
+- Changed: the statistics of status, ekey, timeout and logic sensors are deleted once.
+- New: repair notice for a router system error.
+- Fixed: sensors showed unknown after a start, hub readings went stale, CPU frequency showed Hz.
+- Fixed: the setup form finds Smart Hub apps on the network again.
+
 ## v3.4.9b2
 - Beta. Fixed: the connection error of a hub showed no cause and filled the log with translation errors.
 
