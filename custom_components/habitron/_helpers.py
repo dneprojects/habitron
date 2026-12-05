@@ -11,11 +11,17 @@
   module device.
 """
 
-from collections.abc import Callable
-from functools import partial
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable, Coroutine
+from functools import partial, wraps
+from typing import TYPE_CHECKING, Any, Concatenate
 
-from habitron_client import BusMember, HabitronClient, HbtnCommand, Module
+from habitron_client import (
+    BusMember,
+    HabitronClient,
+    HabitronError,
+    HbtnCommand,
+    Module,
+)
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -25,6 +31,25 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import ATTR_MESSAGE_ID, DOMAIN
+
+
+def habitron_command[_E: Entity, **_P, _R](
+    func: Callable[Concatenate[_E, _P], Awaitable[_R]],
+) -> Callable[Concatenate[_E, _P], Coroutine[Any, Any, _R]]:
+    """Raise library errors of an entity command as a translated error."""
+
+    @wraps(func)
+    async def wrapper(entity: _E, /, *args: _P.args, **kwargs: _P.kwargs) -> _R:
+        try:
+            return await func(entity, *args, **kwargs)
+        except HabitronError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="command_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+    return wrapper
 
 
 @callback

@@ -616,6 +616,9 @@
     }
   },
   "exceptions": {
+    "command_failed": {
+      "message": "Befehl an den Smart Hub fehlgeschlagen: {error}"
+    },
     "connect_error": {
       "message": "Fehler beim Verbinden mit dem SmartHub: {error}"
     },
