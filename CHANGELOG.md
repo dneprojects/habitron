@@ -18,6 +18,7 @@ User-facing release notes. For the detailed technical changelog see
 - Fixed: bus errors in actions show a translated message.
 - Fixed: deleted HA areas came back after a restart.
 - Fixed: diagnostics showed the hub MAC in router and module ids.
+- Fixed: repair notices about a changed unit or state class of counter, timeout, ekey and status sensors; they are resolved 15 minutes after a start.
 
 ## v3.4.9b4
 - Beta. Fixed: setup failed with "incomplete module inventory" when a Smart Hub up to 3.6.8 reported exactly 23 or 46 modules. Needs habitron_client 2.7.2.
