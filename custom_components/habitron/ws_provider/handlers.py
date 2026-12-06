@@ -189,7 +189,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             probatio.Required("type"): "habitron/voice_pipeline_start",
             probatio.Required(
                 "payload"
-            ): dict,  # reserved for future fields; currently sent empty
+            ): dict,  # audio format from the panel, unused (always 16 kHz mono)
         }
     )
     @websocket_api.async_response

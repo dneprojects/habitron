@@ -218,12 +218,12 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         """Play the announcement, then let the panel listen for the reply."""
         if start_announcement.media_id:
             await self.async_announce(start_announcement)
-        # The panel answers with voice_pipeline_start, continuing this conversation.
+        # Same request as the panel's voice button; its run continues this conversation.
         self._reply_started = False
         await self._provider.async_send_json_message(
             self._stream_name,
             {
-                "type": "habitron/voice_start_streaming",
+                "type": "habitron/voice_activate_request",
                 "payload": {"entity_id": self.entity_id},
             },
         )

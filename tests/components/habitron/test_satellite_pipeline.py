@@ -138,7 +138,7 @@ async def test_start_conversation_continues_in_the_reply(
         assert not call.done()
         assert sent == ["habitron/voice_play_announcement"]
         await _send(panel, "tts_playback_finished")
-        await _receive(panel, "habitron/voice_start_streaming")
+        await _receive(panel, "habitron/voice_activate_request")
         await call
         conversation_id = satellite._conversation_id
 
@@ -289,7 +289,7 @@ async def test_ask_question_returns_the_reply(hass: HomeAssistant, panel: Any) -
         )
         await _receive(panel, "habitron/voice_play_announcement")
         await _send(panel, "tts_playback_finished")
-        await _receive(panel, "habitron/voice_start_streaming")
+        await _receive(panel, "habitron/voice_activate_request")
         await _send(panel, "voice_pipeline_start", payload={})
         response = await call
 
@@ -322,7 +322,7 @@ async def test_question_without_reply_run_returns(
         call = _ask(hass, satellite)
         await _receive(panel, "habitron/voice_play_announcement")
         await _send(panel, "tts_playback_finished")
-        await _receive(panel, "habitron/voice_start_streaming")
+        await _receive(panel, "habitron/voice_activate_request")
 
         with pytest.raises(HomeAssistantError):
             await asyncio.wait_for(call, 5)
@@ -345,7 +345,7 @@ async def test_question_with_refused_reply_run_returns(
         call = _ask(hass, satellite)
         await _receive(panel, "habitron/voice_play_announcement")
         await _send(panel, "tts_playback_finished")
-        await _receive(panel, "habitron/voice_start_streaming")
+        await _receive(panel, "habitron/voice_activate_request")
         await _send(panel, "voice_pipeline_start", payload={})
 
         with pytest.raises(HomeAssistantError):
@@ -368,7 +368,7 @@ async def test_question_reply_run_without_text_returns(
         call = _ask(hass, satellite)
         await _receive(panel, "habitron/voice_play_announcement")
         await _send(panel, "tts_playback_finished")
-        await _receive(panel, "habitron/voice_start_streaming")
+        await _receive(panel, "habitron/voice_activate_request")
         await _send(panel, "voice_pipeline_start", payload={})
 
         with pytest.raises(HomeAssistantError):

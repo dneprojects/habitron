@@ -287,7 +287,10 @@ async def _receive(client: Any, msg_type: str, payload: str | None = None) -> di
 async def _speak(client: Any, seconds: float = 3.0) -> None:
     """Start a run and stream audio, as the panel does after its wake word."""
     await client.send_json_auto_id(
-        {"type": "habitron/voice_pipeline_start", "payload": {}}
+        {
+            "type": "habitron/voice_pipeline_start",
+            "payload": {"sample_rate": 16000, "sample_width": 2, "channels": 1},
+        }
     )
     for _ in range(int(seconds * 10)):
         await client.send_json_auto_id(
@@ -411,7 +414,7 @@ async def _answer_question(client: Any) -> None:
     """Play the question, then speak the reply as the panel does."""
     await _receive(client, "habitron/voice_play_announcement")
     await client.send_json_auto_id({"type": "habitron/tts_playback_finished"})
-    await _receive(client, "habitron/voice_start_streaming")
+    await _receive(client, "habitron/voice_activate_request")
     await _speak(client)
 
 

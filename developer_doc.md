@@ -4,6 +4,22 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b10
+
+- `async_start_conversation` sends `habitron/voice_activate_request` (the
+  panel's own start request, as button and retry use); the app never handled
+  `habitron/voice_start_streaming`, so no reply run started. App 1.5.2 starts
+  it at once, even during playback, so it must follow `tts_playback_finished`.
+- `voice_pipeline_start` payload is the panel's audio format
+  (`sample_rate`, `sample_width`, `channels`), ignored.
+- `ask_question`: no "Wie, bitte?" retry while a question waits (it cancelled
+  the question); a 15 s watchdog after the activate request resolves the
+  question with `None` if no run starts; a run that ends unanswered resolves it
+  too. Refused or ignored `voice_pipeline_start` logged at info.
+- Update entities: installed = latest when no newer file is offered, so the
+  firmware and app versions no longer show unknown; app version set at
+  `register_stream`.
+
 ## v3.4.9b9
 
 - Assist satellite selects `AssistPipelineSelect` / `VadSensitivitySelect`

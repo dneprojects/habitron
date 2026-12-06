@@ -3,6 +3,11 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b10
+- Beta. Fixed: "ask question" and "start conversation" on an SC Touch panel did not listen for the reply.
+- Fixed: "ask question" no longer hangs when the panel does not reply; it returns no answer after 15 s.
+- Fixed: SC Touch firmware and app updates showed "unknown" instead of the installed version.
+
 ## v3.4.9b9
 - Beta. Needed for SC Touch app 1.5.2; older integration versions refuse it.
 - New: per panel selects "Assistant" and "Finished speaking detection" for the voice satellite.
