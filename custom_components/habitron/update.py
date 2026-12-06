@@ -149,6 +149,7 @@ class SCTouchAppUpdate(UpdateEntity):
         self._attr_installed_version = None
         self._latest_apk_version: str | None = None
         self._latest_apk_filename: str | None = None
+        self._panel_connection: object | None = None
         self._apply_client_version()
 
     async def async_added_to_hass(self) -> None:
@@ -170,8 +171,19 @@ class SCTouchAppUpdate(UpdateEntity):
 
     @callback
     def _async_client_changed(self) -> None:
-        """Show the app version a (re)connecting panel reported."""
+        """Show the reported app version; a newly connected panel searches again."""
         self._apply_client_version()
+        provider = self._smhub.ws_provider
+        stream_name = getattr(self._module, "stream_name", "")
+        connection = (
+            provider.active_ws_connections.get(stream_name) if provider else None
+        )
+        is_new = connection is not None and connection is not self._panel_connection
+        self._panel_connection = connection
+        if is_new:
+            # The app hub may have copied a newer APK since the last poll.
+            self.async_schedule_update_ha_state(force_refresh=True)
+            return
         self.async_write_ha_state()
 
     @callback

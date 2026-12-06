@@ -5,6 +5,7 @@ User-facing release notes. For the detailed technical changelog see
 
 ## v3.4.9b11
 - Fixed: a late end report of a timed-out announcement no longer cuts the next announcement short.
+- Changed: when an SC Touch panel connects, the app update looks for a newer APK at once instead of at the next 15 min check.
 
 ## v3.4.9b10
 - Beta. Fixed: "ask question" and "start conversation" on an SC Touch panel did not listen for the reply.

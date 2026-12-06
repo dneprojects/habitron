@@ -149,6 +149,44 @@ async def test_app_version_shows_when_the_panel_registers(
     assert state.attributes["latest_version"] == "1.5.2"
 
 
+async def _register(hass: HomeAssistant, client: Any, version: str) -> None:
+    await client.send_json_auto_id(
+        {
+            "type": "habitron/register_stream",
+            "stream_name": "xxxx_10",
+            "version": version,
+        }
+    )
+    assert (await client.receive_json())["success"]
+    await hass.async_block_till_done()
+
+
+async def test_registering_panel_searches_the_apks(
+    hass: HomeAssistant, touch: SmartController, hass_ws_client: WebSocketGenerator
+) -> None:
+    """A panel that registers sees an APK copied since the last poll at once."""
+    entity_id = _entity_id(hass, f"{touch.uid}_app_update")
+    with patch.object(
+        SCTouchAppUpdate,
+        "scan_firmware_dirs_blocking",
+        return_value=("1.5.3", "sctouch_v1.5.3.apk", Path(hass.config.path())),
+    ) as scan:
+        client = await hass_ws_client(hass)
+        await _register(hass, client, "1.5.2")
+        await _register(hass, client, "1.5.2")
+        await client.send_json_auto_id(
+            {"type": "habitron/report_state", "payload": {"version": "1.5.2"}}
+        )
+        assert (await client.receive_json())["success"]
+        await hass.async_block_till_done()
+
+    state = hass.states.get(entity_id)
+    assert scan.call_count == 1
+    assert state.state == STATE_ON
+    assert state.attributes["installed_version"] == "1.5.2"
+    assert state.attributes["latest_version"] == "1.5.3"
+
+
 async def test_app_offers_a_newer_apk(
     hass: HomeAssistant, touch: SmartController
 ) -> None:
