@@ -18,8 +18,10 @@ from homeassistant.components.assist_satellite import (
 from homeassistant.components.assist_satellite.entity import AssistSatelliteState  # pylint: disable=home-assistant-component-root-import
 from homeassistant.components.stt import AudioChannels, AudioFormats, AudioSampleRates
 from homeassistant.components.tts import TextToSpeechCommonOption
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -104,6 +106,20 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         self.recognition_disabled = False
         self.panel_run: PanelRun | None = None
         self._playback_done: asyncio.Event | None = None
+
+    @property
+    def pipeline_entity_id(self) -> str | None:
+        """Return the panel's Assist pipeline select."""
+        return er.async_get(self.hass).async_get_entity_id(
+            Platform.SELECT, DOMAIN, f"{self._module.uid}-pipeline"
+        )
+
+    @property
+    def vad_sensitivity_entity_id(self) -> str | None:
+        """Return the panel's VAD sensitivity select."""
+        return er.async_get(self.hass).async_get_entity_id(
+            Platform.SELECT, DOMAIN, f"{self._module.uid}-vad_sensitivity"
+        )
 
     @property
     def stream_name(self) -> str:

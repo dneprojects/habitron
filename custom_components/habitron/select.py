@@ -3,8 +3,12 @@
 import logging
 from typing import cast
 
-from habitron_client import Module, Router, Sensor
+from habitron_client import Module, Router, Sensor, SmartController
 
+from homeassistant.components.assist_pipeline import (
+    AssistPipelineSelect,
+    VadSensitivitySelect,
+)
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -12,7 +16,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import async_subscribe_member, habitron_command, hbtn_device_info
-from .const import ATTR_MESSAGE_ID, CONF_ENTRY_TYPE, ENTRY_TYPE_SEA
+from .const import ATTR_MESSAGE_ID, CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
 from .coordinator import HabitronConfigEntry, HbtnCoordinator, LoggingLevels
 from .sea import SEA_SELECTS, SeaConfigEntry, SeaSelect
 
@@ -69,6 +73,12 @@ async def async_setup_entry(
 
     new_devices: list[SelectEntity] = []
     for hbt_module in router.modules:
+        if (
+            isinstance(hbt_module, SmartController)
+            and hbt_module.mod_type == "Smart Controller Touch"
+        ):
+            new_devices.append(HbtnAssistPipelineSelect(hass, hbt_module))
+            new_devices.append(HbtnVadSensitivitySelect(hass, hbt_module))
         if hbt_module.messages:
             new_devices.append(HbtnStoredMessageSelect(hbt_module, coordinator))
         if hbt_module.mod_type[:16] == "Smart Controller" and hbt_module.group != 0:
@@ -303,3 +313,25 @@ class HbtnStoredMessageSelect(
         """Record the choice. Nothing is sent -- see the class docstring."""
         self._attr_current_option = option
         self.async_write_ha_state()
+
+
+class HbtnAssistPipelineSelect(AssistPipelineSelect):
+    """The Assist pipeline a panel's satellite uses."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, hass: HomeAssistant, module: SmartController) -> None:
+        """Initialize the pipeline select on the panel's device."""
+        super().__init__(hass, DOMAIN, module.uid)
+        self._attr_device_info = hbtn_device_info(module.uid)
+
+
+class HbtnVadSensitivitySelect(VadSensitivitySelect):
+    """How quickly a panel's satellite decides the speaker has finished."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, hass: HomeAssistant, module: SmartController) -> None:
+        """Initialize the VAD sensitivity select on the panel's device."""
+        super().__init__(hass, module.uid)
+        self._attr_device_info = hbtn_device_info(module.uid)
