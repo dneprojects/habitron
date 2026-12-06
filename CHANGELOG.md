@@ -3,6 +3,11 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b9
+- Beta. Needed for SC Touch app 1.5.2; older integration versions refuse it.
+- New: per panel selects "Assistant" and "Finished speaking detection" for the voice satellite.
+- New: wake word select per panel (SC Touch app 1.5.2 or later), also in the voice assistant settings.
+
 ## v3.4.9b8
 - Beta. Fixed: with a router system error the module faults were read every 10 s, which switched the router out of operate mode each time; they are now read once per fault.
 

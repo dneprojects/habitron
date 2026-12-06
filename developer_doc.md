@@ -4,6 +4,16 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b9
+
+- Assist satellite selects `AssistPipelineSelect` / `VadSensitivitySelect`
+  (`{uid}-pipeline`, `{uid}-vad_sensitivity`), used by the base class.
+- Wake words: `register_stream` and `habitron/wake_words` carry `wake_words`,
+  `active_wake_words`, `max_active_wake_words`; `habitron/set_wake_words` sets
+  the model (5 s confirmation). Select `{uid}-wake_word`; satellite
+  configuration from the panel's report.
+- Panel websocket schemas accept unknown top-level keys.
+
 ## v3.4.9b8
 
 - `get_module_errors()` switches the router to client/server mode on the hub,
