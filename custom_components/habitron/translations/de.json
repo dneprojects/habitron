@@ -844,7 +844,11 @@
         "step": {
           "confirm": {
             "title": "{user} für Panel {panel} zulassen?",
-            "description": "Benutzer {user} wollte Panel {panel} verbinden, das an {bound} gebunden ist. Das Panel wird abgewiesen, bis Sie es zulassen.\n\nAbsenden bindet das Panel an {user}. Soll ein Konto für alle Panels gelten, tragen Sie den Panel-Benutzer in den Hub-Optionen ein."
+            "description": "Benutzer {user} wollte Panel {panel} verbinden, das an {bound} gebunden ist. Das Panel wird abgewiesen, bis Sie es zulassen.\n\nBestätigen bindet das Panel an {user}. Ablehnen lässt es abgewiesen, ohne neue Meldung bis zum nächsten Neustart. Soll ein Konto für alle Panels gelten, tragen Sie den Panel-Benutzer in den Hub-Optionen ein.",
+            "menu_options": {
+              "allow": "Bestätigen",
+              "decline": "Ablehnen"
+            }
           }
         },
         "abort": {

@@ -2,8 +2,6 @@
 
 from typing import Any
 
-import probatio
-
 from homeassistant.auth.models import User
 from homeassistant.components.repairs import RepairsFlow, RepairsFlowResult
 from homeassistant.core import HomeAssistant
@@ -40,6 +38,8 @@ class PanelBindings:
         self.entry_id = entry_id
         self._store = _store(hass, entry_id) if entry_id else None
         self.users: dict[str, str] = {}
+        # (stream, user id) an admin declined; not reported again until restart.
+        self.declined: set[tuple[str, str]] = set()
 
     async def async_load(self, streams: set[str]) -> None:
         """Load the bindings, dropping panels no longer on the bus."""
@@ -88,11 +88,15 @@ class PanelBindings:
         self, stream_name: str, panel: str, user: User
     ) -> dict[str, str]:
         """Raise the repair issue for a refused user; return its placeholders."""
+        if (stream_name, user.id) in self.declined:
+            return {}
         bound = await self.hass.auth.async_get_user(self.users[stream_name])
+        bound_name = (bound.name or bound.id) if bound else self.users[stream_name]
+        # Quoted here: an apostrophe before a placeholder escapes it in the frontend.
         placeholders = {
-            "panel": panel,
-            "user": user.name or user.id,
-            "bound": (bound.name or bound.id) if bound else self.users[stream_name],
+            "panel": f"'{panel}'",
+            "user": f"'{user.name or user.id}'",
+            "bound": f"'{bound_name}'",
         }
         ir.async_create_issue(
             self.hass,
@@ -132,32 +136,48 @@ class PanelUserRepairFlow(RepairsFlow):
         """Start with the confirmation."""
         return await self.async_step_confirm()
 
-    async def async_step_confirm(
-        self, user_input: dict[str, str] | None = None
-    ) -> RepairsFlowResult:
-        """Rebind the panel to the refused user once confirmed."""
+    def _bindings(self) -> PanelBindings | None:
+        """Return the bindings of the panel's hub, if it is loaded."""
         # Deferred: provider imports this module.
         from .provider import loaded_providers  # noqa: PLC0415
 
-        provider = next(
+        return next(
             (
-                p
+                p.bindings
                 for p in loaded_providers(self.hass)
                 if p.bindings.entry_id == self._data.get("entry_id")
             ),
             None,
         )
-        if provider is None:
+
+    async def async_step_confirm(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Offer to allow or decline the refused user."""
+        if self._bindings() is None:
             return self.async_abort(reason="hub_not_loaded")
-        if user_input is not None:
-            await provider.bindings.async_bind(
-                self._data["stream_name"], self._data["user_id"]
-            )
-            ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
-            return self.async_create_entry(data={})
         issue = ir.async_get(self.hass).async_get_issue(DOMAIN, self._issue_id)
-        return self.async_show_form(
+        return self.async_show_menu(
             step_id="confirm",
-            data_schema=probatio.Schema({}),
+            menu_options=["allow", "decline"],
             description_placeholders=issue.translation_placeholders if issue else None,
         )
+
+    async def async_step_allow(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Rebind the panel to the refused user."""
+        if (bindings := self._bindings()) is None:
+            return self.async_abort(reason="hub_not_loaded")
+        await bindings.async_bind(self._data["stream_name"], self._data["user_id"])
+        return self.async_create_entry(data={})
+
+    async def async_step_decline(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Keep the panel refused for this user and stop reporting it."""
+        if (bindings := self._bindings()) is None:
+            return self.async_abort(reason="hub_not_loaded")
+        bindings.declined.add((self._data["stream_name"], self._data["user_id"]))
+        ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
+        return self.async_create_entry(data={})

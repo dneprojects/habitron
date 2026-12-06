@@ -844,7 +844,11 @@
         "step": {
           "confirm": {
             "title": "Allow {user} for panel {panel}?",
-            "description": "User {user} tried to connect panel {panel}, which is bound to {bound}. The panel is refused until you allow it.\n\nSubmit to bind the panel to {user}. To use one account for all panels instead, set the panel user in the hub options."
+            "description": "User {user} tried to connect panel {panel}, which is bound to {bound}. The panel is refused until you allow it.\n\nConfirm binds the panel to {user}. Decline keeps it refused, without a new notice until the next restart. To use one account for all panels instead, set the panel user in the hub options.",
+            "menu_options": {
+              "allow": "Confirm",
+              "decline": "Decline"
+            }
           }
         },
         "abort": {

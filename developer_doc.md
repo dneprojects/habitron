@@ -8,6 +8,11 @@ rationale and implementation detail for each release.
 
 - `PanelBindings.async_bind` deletes the panel's refusal issue: an allowed
   user serves the panel again (it stayed until a fix flow, restart or removal).
+- Panel user fix flow is a menu: `allow` binds, `decline` drops the issue and
+  remembers (stream, user) in memory, so the retrying panel does not raise it
+  again until restart.
+- Refusal placeholders carry the quotes ('gast'): in the frontend's ICU
+  messages an apostrophe before `{` escapes the placeholder.
 
 ## v3.4.9b11
 

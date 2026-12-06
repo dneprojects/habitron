@@ -5,6 +5,7 @@ User-facing release notes. For the detailed technical changelog see
 
 ## v3.4.9b12
 - Beta. Fixed: the repair notice about a panel's other user stays no longer once the panel's own user is back.
+- Changed: the repair notice for a panel's new user offers "Confirm" and "Decline" and quotes the names; declined users are not reported again until a restart.
 
 ## v3.4.9b11
 - Beta. Fixed: a late end report of a timed-out announcement no longer cuts the next announcement short.

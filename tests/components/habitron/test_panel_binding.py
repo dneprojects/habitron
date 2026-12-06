@@ -132,22 +132,52 @@ async def test_other_user_refused_until_allowed_in_repairs(
     issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
     assert issue is not None
     assert issue.translation_placeholders == {
-        "panel": "Touch",
-        "user": "Guest",
-        "bound": "Panel",
+        "panel": "'Touch'",
+        "user": "'Guest'",
+        "bound": "'Panel'",
     }
     assert _bindings(entry).users == {STREAM: first.id}
 
     http = await hass_client()
     flow = await start_repair_fix_flow(http, DOMAIN, ISSUE_ID)
-    assert flow["step_id"] == "confirm"
-    flow = await process_repair_fix_flow(http, flow["flow_id"], {})
+    assert flow["type"] == FlowResultType.MENU
+    assert flow["menu_options"] == ["allow", "decline"]
+    flow = await process_repair_fix_flow(
+        http, flow["flow_id"], {"next_step_id": "allow"}
+    )
     assert flow["type"] == FlowResultType.CREATE_ENTRY
 
     assert _bindings(entry).users == {STREAM: other.id}
     assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
     _client, result = await _register(hass_ws_client, hass, other_token)
     assert result["success"]
+
+
+async def test_declined_user_stays_refused_without_a_new_notice(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    hass_ws_client: WebSocketGenerator,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    """Declining keeps the binding and does not raise the issue again."""
+    entry = await _setup(hass, real_setup)
+    assert await async_setup_component(hass, REPAIRS_DOMAIN, {})
+    first, first_token = await _non_admin(hass, "Panel")
+    _other, other_token = await _non_admin(hass, "Guest")
+    await _register(hass_ws_client, hass, first_token)
+    await _register(hass_ws_client, hass, other_token)
+
+    http = await hass_client()
+    flow = await start_repair_fix_flow(http, DOMAIN, ISSUE_ID)
+    flow = await process_repair_fix_flow(
+        http, flow["flow_id"], {"next_step_id": "decline"}
+    )
+    _client, result = await _register(hass_ws_client, hass, other_token)
+
+    assert flow["type"] == FlowResultType.CREATE_ENTRY
+    assert result["error"]["code"] == "panel_user_not_allowed"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+    assert _bindings(entry).users == {STREAM: first.id}
 
 
 async def test_refusal_notice_goes_when_the_bound_user_returns(
