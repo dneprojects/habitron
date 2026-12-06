@@ -14,6 +14,11 @@ rationale and implementation detail for each release.
   reports every URL, also on errors, and may play one for up to 10 min.
 - Router system error issue: restart advice removed (no help for F1 module
   communication timeouts).
+- `register_stream` refuses (`not_ready`) a panel whose stream matches no
+  Touch module of a loaded hub, instead of parking it at the first hub without
+  a module; the app retries (2 to 60 s) and lands at its hub once loaded. A
+  warning names the known streams, once per stream and only while every
+  Habitron entry is loaded. `HabitronWebRTCProvider.panel_streams()`.
 - `SCTouchAppUpdate` searches the APK directories again when the panel gets a
   new websocket connection (`register_stream`); version reports and
   disconnects only refresh the shown version. An app hub copies its bundled

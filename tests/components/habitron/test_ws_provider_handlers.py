@@ -21,6 +21,7 @@ import pytest
 
 from custom_components.habitron.ws_provider.handlers import register_handlers
 from custom_components.habitron.ws_provider.provider import HabitronWebRTCProvider
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import HomeAssistantError
 
 
@@ -103,7 +104,7 @@ async def test_stale_disconnect_keeps_the_new_connection() -> None:
     """The old socket closing after a reconnect leaves the new one in place."""
     provider = _make_provider()
     handlers = _registered_handlers(provider)
-    provider.module_by_stream = MagicMock(return_value=None)
+    provider.module_by_stream = MagicMock(return_value=MagicMock())
     old_conn = _make_connection()
     new_conn = _make_connection()
     msg = {"type": "habitron/register_stream", "stream_name": "touch_1", "version": ""}
@@ -172,7 +173,7 @@ async def test_register_stream_warns_when_existing_connection_replaced() -> None
     old = _make_connection()
     new = _make_connection()
     provider.active_ws_connections["touch_1"] = old
-    provider.module_by_stream = MagicMock(return_value=None)
+    provider.module_by_stream = MagicMock(return_value=MagicMock())
     await handlers["register_stream"](
         provider.hass,
         new,
@@ -191,7 +192,7 @@ async def test_register_stream_disconnect_skips_done_future() -> None:
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
-    provider.module_by_stream = MagicMock(return_value=None)
+    provider.module_by_stream = MagicMock(return_value=MagicMock())
     await handlers["register_stream"](
         provider.hass,
         conn,
@@ -214,7 +215,7 @@ async def test_register_stream_disconnect_skips_done_task() -> None:
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
-    provider.module_by_stream = MagicMock(return_value=None)
+    provider.module_by_stream = MagicMock(return_value=MagicMock())
     await handlers["register_stream"](
         provider.hass,
         conn,
@@ -302,6 +303,48 @@ async def test_register_stream_rejected_without_a_loaded_hub() -> None:
 
     conn.send_error.assert_called_once()
     assert conn.send_error.call_args.args[1] == "not_ready"
+    assert provider.active_ws_connections == {}
+
+
+async def test_panel_waits_for_the_hub_owning_its_module() -> None:
+    """A panel registering before its hub has loaded is refused, not parked elsewhere."""
+    other = _make_provider()
+    other.module_by_stream = MagicMock(return_value=None)
+    handlers = _registered_handlers(other)
+    conn = _make_connection()
+
+    await handlers["register_stream"](other.hass, conn, _register_msg("touch_1"))
+    own = _make_provider(other.hass)
+    own.module_by_stream = MagicMock(return_value=MagicMock())
+    await handlers["register_stream"](other.hass, conn, _register_msg("touch_1", 2))
+
+    assert conn.send_error.call_args.args[:2] == (1, "not_ready")
+    conn.send_result.assert_called_once_with(2)
+    assert other.active_ws_connections == {}
+    assert own.active_ws_connections == {"touch_1": conn}
+
+
+@pytest.mark.parametrize(
+    ("entry_state", "warnings"),
+    [(ConfigEntryState.LOADED, 1), (ConfigEntryState.SETUP_IN_PROGRESS, 0)],
+)
+async def test_unknown_panel_warns_once_when_all_hubs_are_loaded(
+    caplog: pytest.LogCaptureFixture, entry_state: ConfigEntryState, warnings: int
+) -> None:
+    """A panel no hub knows is logged once, unless a hub is still loading."""
+    provider = _make_provider()
+    provider.module_by_stream = MagicMock(return_value=None)
+    provider.hass.config_entries.async_entries = MagicMock(
+        return_value=[MagicMock(state=entry_state)]
+    )
+    handlers = _registered_handlers(provider)
+    conn = _make_connection()
+
+    await handlers["register_stream"](provider.hass, conn, _register_msg("touch_9"))
+    await handlers["register_stream"](provider.hass, conn, _register_msg("touch_9", 2))
+
+    assert caplog.text.count("Panel 'touch_9' matches no SC Touch module") == warnings
+    assert conn.send_error.call_count == 2
     assert provider.active_ws_connections == {}
 
 

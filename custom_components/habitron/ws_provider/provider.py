@@ -100,17 +100,18 @@ class HabitronWebRTCProvider:
             }
         )
 
+    def panel_streams(self) -> dict[str, SmartController]:
+        """Return this hub's Smart Controller Touch modules by stream name."""
+        return {
+            f"{slugify(module.name)}_{module.addr}": module
+            for module in self.rtr.modules
+            if isinstance(module, SmartController)
+            and module.mod_type == "Smart Controller Touch"
+        }
+
     def module_by_stream(self, stream_name: str) -> SmartController | None:
         """Return the Smart Controller Touch module for a WebRTC stream name."""
-        for module in self.rtr.modules:
-            if not (
-                isinstance(module, SmartController)
-                and module.mod_type == "Smart Controller Touch"
-            ):
-                continue
-            if f"{slugify(module.name)}_{module.addr}" == stream_name:
-                return module
-        return None
+        return self.panel_streams().get(stream_name)
 
     @callback
     def async_close(self) -> None:

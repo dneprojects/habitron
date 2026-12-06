@@ -18,6 +18,7 @@ from webrtc_models import RTCIceCandidateInit
 from homeassistant.components import websocket_api
 from homeassistant.components.camera import WebRTCCandidate
 from homeassistant.components.websocket_api import ActiveConnection
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -70,6 +71,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
     ``hass.data``.
     """
     _LOGGER.info("Registering all Habitron WebSocket command handlers")
+    # Streams already warned about, so a retrying panel does not flood the log.
+    unknown_streams: set[str] = set()
 
     def _client_or_send_error(
         connection: ActiveConnection, msg: dict[str, Any]
@@ -372,18 +375,40 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         """Handle client registering its stream name."""
         stream_name = msg["stream_name"]
         client_version = msg.get("version") or "unknown"
-        if not (providers := loaded_providers(hass)):
+        providers = loaded_providers(hass)
+        # Only the hub that owns the module serves the panel. Until it has
+        # loaded, the panel is refused and retries on its own.
+        owner = next(
+            (
+                (provider, module)
+                for provider in providers
+                if (module := provider.module_by_stream(stream_name))
+            ),
+            None,
+        )
+        if owner is None:
+            # Normal while hubs are still loading, e.g. right after a restart.
+            loading = any(
+                entry.state is not ConfigEntryState.LOADED
+                for entry in hass.config_entries.async_entries(
+                    DOMAIN, include_ignore=False, include_disabled=False
+                )
+            )
+            if not loading and stream_name not in unknown_streams:
+                unknown_streams.add(stream_name)
+                _LOGGER.warning(
+                    "Panel '%s' matches no SC Touch module %s; check the module "
+                    "name and address set in the panel app",
+                    stream_name,
+                    sorted(name for p in providers for name in p.panel_streams()),
+                )
             connection.send_error(
-                msg["id"], "not_ready", "Habitron integration is not loaded"
+                msg["id"], "not_ready", f"No loaded Habitron hub has '{stream_name}'"
             )
             return
-        # The hub that owns the module serves the client; with a single hub
-        # an unknown module still lands there, as it always did.
-        provider = next(
-            (p for p in providers if p.module_by_stream(stream_name)), providers[0]
-        )
-        module = provider.module_by_stream(stream_name)
-        panel = module.name if module else stream_name
+        unknown_streams.discard(stream_name)
+        provider, module = owner
+        panel = module.name
         if not provider.bindings.allows(stream_name, connection.user):
             _LOGGER.warning(
                 "Panel '%s' refused for user %s, it is bound to another user",
@@ -405,7 +430,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 and other.active_ws_connections.get(stream_name) is connection
             ):
                 other.async_set_connection(stream_name, None)
-        if module and client_version != "unknown":
+        if client_version != "unknown":
             # Only a version the client actually names is worth keeping: a
             # re-registration that omits it must not wipe what an earlier one
             # reported.
