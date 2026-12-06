@@ -111,6 +111,7 @@ async def run_voice_pipeline(
     them in ``provider.voice_pipelines`` before this runs.
     """
     last_err = ""
+    question: asyncio.Future[str | None] | None = None
     run = PanelRun(provider, stream_name)
     satellite = provider.assist_satellites.get(stream_name)
     try:
@@ -119,6 +120,8 @@ async def run_voice_pipeline(
             last_err = "satellite_unavailable"
             return
         satellite.panel_run = run
+        question = satellite.pending_question
+        satellite.reply_started()
         try:
             await satellite.async_accept_pipeline_from_satellite(
                 _audio_stream(audio_queue), context=context
@@ -153,8 +156,11 @@ async def run_voice_pipeline(
     finally:
         if run.tts_task is not None and not run.tts_task.done():
             run.tts_task.cancel()
-        if satellite is not None and satellite.panel_run is run:
-            satellite.panel_run = None
+        if satellite is not None:
+            if satellite.panel_run is run:
+                satellite.panel_run = None
+            # A question this run did not answer must not wait forever.
+            satellite.resolve_question(question)
         # A newer run for this stream may already own the entry; the panel
         # has moved on to it, so this run reports nothing.
         entry = provider.voice_pipelines.get(stream_name)

@@ -78,6 +78,11 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         for provider in loaded_providers(hass):
             if stream_name := provider.stream_of(connection):
                 if not provider.bindings.allows(stream_name, connection.user):
+                    _LOGGER.info(
+                        "Refused '%s' for panel %s: bound to another user",
+                        msg.get("type", "unknown"),
+                        stream_name,
+                    )
                     _send_not_allowed(connection, msg["id"], stream_name)
                     return None
                 return provider, stream_name
@@ -204,8 +209,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             del provider.voice_pipelines[stream_name]
         # Ignore if pipeline already running for this client
         if stream_name in provider.voice_pipelines:
-            _LOGGER.debug(
-                "Ignoring voice_pipeline_start for %s (already running)",
+            _LOGGER.info(
+                "Ignoring voice_pipeline_start for %s: a run is still in progress",
                 stream_name,
             )
             # Still send a result so the client isn't waiting indefinitely

@@ -295,3 +295,82 @@ async def test_ask_question_returns_the_reply(hass: HomeAssistant, panel: Any) -
 
     assert response["sentence"] == "Yes please"
     assert stages == [PipelineStage.STT]
+
+
+def _ask(hass: HomeAssistant, satellite: assist_satellite.HbtnAssistSat) -> Any:
+    return hass.async_create_task(
+        hass.services.async_call(
+            "assist_satellite",
+            "ask_question",
+            {
+                "entity_id": satellite.entity_id,
+                "question_media_id": "http://example.com/question.mp3",
+                "preannounce": False,
+            },
+            blocking=True,
+            return_response=True,
+        )
+    )
+
+
+async def test_question_without_reply_run_returns(
+    hass: HomeAssistant, panel: Any
+) -> None:
+    """A panel that starts no reply run does not leave the question hanging."""
+    satellite = _satellite(hass)
+    with patch.object(assist_satellite, "REPLY_TIMEOUT", 0.05):
+        call = _ask(hass, satellite)
+        await _receive(panel, "habitron/voice_play_announcement")
+        await _send(panel, "tts_playback_finished")
+        await _receive(panel, "habitron/voice_start_streaming")
+
+        with pytest.raises(HomeAssistantError):
+            await asyncio.wait_for(call, 5)
+    assert hass.states.get(satellite.entity_id).state == "idle"
+
+
+async def test_question_with_refused_reply_run_returns(
+    hass: HomeAssistant, panel: Any
+) -> None:
+    """A reply start refused because a run is still in progress ends the question."""
+    satellite = _satellite(hass)
+    provider = satellite._provider
+    stale = asyncio.Event()
+    provider.voice_pipelines[STREAM] = {
+        "task": hass.async_create_task(stale.wait()),
+        "queue": asyncio.Queue(),
+        "playback_event": asyncio.Event(),
+    }
+    with patch.object(assist_satellite, "REPLY_TIMEOUT", 0.05):
+        call = _ask(hass, satellite)
+        await _receive(panel, "habitron/voice_play_announcement")
+        await _send(panel, "tts_playback_finished")
+        await _receive(panel, "habitron/voice_start_streaming")
+        await _send(panel, "voice_pipeline_start", payload={})
+
+        with pytest.raises(HomeAssistantError):
+            await asyncio.wait_for(call, 5)
+    stale.set()
+    assert hass.states.get(satellite.entity_id).state == "idle"
+
+
+async def test_question_reply_run_without_text_returns(
+    hass: HomeAssistant, panel: Any
+) -> None:
+    """A reply run that ends without a transcript ends the question."""
+    satellite = _satellite(hass)
+
+    async def _cancelled(_hass: HomeAssistant, **kwargs: Any) -> None:
+        # The run ends without STT_END or RUN_END reaching the satellite.
+        raise asyncio.CancelledError
+
+    with patch(PIPELINE, new=_cancelled):
+        call = _ask(hass, satellite)
+        await _receive(panel, "habitron/voice_play_announcement")
+        await _send(panel, "tts_playback_finished")
+        await _receive(panel, "habitron/voice_start_streaming")
+        await _send(panel, "voice_pipeline_start", payload={})
+
+        with pytest.raises(HomeAssistantError):
+            await asyncio.wait_for(call, 5)
+    assert hass.states.get(satellite.entity_id).state == "idle"

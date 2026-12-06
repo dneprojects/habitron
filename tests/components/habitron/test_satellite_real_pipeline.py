@@ -30,6 +30,7 @@ from homeassistant.components.voice_support.client import AudioRun
 from homeassistant.config_entries import ConfigEntry, ConfigFlow
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.setup import async_setup_component
 
@@ -49,6 +50,7 @@ class FakeStt(stt.SpeechToTextEntity):
         """Initialize."""
         self.received = 0
         self.calls = 0
+        self.text = TRANSCRIPT
 
     @property
     def supported_languages(self) -> list[str]:
@@ -87,7 +89,7 @@ class FakeStt(stt.SpeechToTextEntity):
         self.calls += 1
         async for chunk in stream:
             self.received += len(chunk)
-        return stt.SpeechResult(TRANSCRIPT, stt.SpeechResultState.SUCCESS)
+        return stt.SpeechResult(self.text, stt.SpeechResultState.SUCCESS)
 
 
 class FakeTts(tts.TextToSpeechEntity):
@@ -181,6 +183,8 @@ class _FakeSocket:
     async def close(self) -> None:
         self.closed = True
         self._events.put_nowait(None)
+        # Closing a real websocket takes a round trip.
+        await asyncio.sleep(0.01)
 
     def __aiter__(self) -> _FakeSocket:
         return self
@@ -265,7 +269,7 @@ async def panel(
     )
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(
-        {"type": "habitron/register_stream", "stream_name": STREAM, "version": "1"}
+        {"type": "habitron/register_stream", "stream_name": STREAM, "version": "1.5.2"}
     )
     assert (await client.receive_json())["success"]
     return client
@@ -381,3 +385,61 @@ async def test_run_while_the_previous_playback_is_pending(
     # The panel starts the next run without reporting the playback end first.
     assert (await _full_run(panel))["error"] == ""
     assert engines.calls == 2
+
+
+def _ask(hass: HomeAssistant) -> asyncio.Task:
+    return hass.async_create_task(
+        hass.services.async_call(
+            "assist_satellite",
+            "ask_question",
+            {
+                "entity_id": "assist_satellite.house_touch_voice",
+                "question_media_id": "http://example.com/question.mp3",
+                "preannounce": False,
+                "answers": [
+                    {"id": "yes", "sentences": ["ja", "klar"]},
+                    {"id": "no", "sentences": ["nein"]},
+                ],
+            },
+            blocking=True,
+            return_response=True,
+        )
+    )
+
+
+async def _answer_question(client: Any) -> None:
+    """Play the question, then speak the reply as the panel does."""
+    await _receive(client, "habitron/voice_play_announcement")
+    await client.send_json_auto_id({"type": "habitron/tts_playback_finished"})
+    await _receive(client, "habitron/voice_start_streaming")
+    await _speak(client)
+
+
+@pytest.mark.usefixtures("voice_app")
+async def test_ask_question_gets_the_reply(
+    hass: HomeAssistant, panel: Any, engines: FakeStt
+) -> None:
+    """The spoken reply answers the question."""
+    engines.text = "klar"
+    call = _ask(hass)
+    await _answer_question(panel)
+
+    response = await asyncio.wait_for(call, 10)
+
+    assert response["id"] == "yes"
+    assert response["sentence"] == "klar"
+    assert hass.states.get("assist_satellite.house_touch_voice").state == "idle"
+
+
+@pytest.mark.usefixtures("voice_app")
+async def test_ask_question_without_understood_reply_returns(
+    hass: HomeAssistant, panel: Any, engines: FakeStt
+) -> None:
+    """A reply STT does not understand ends the question instead of hanging."""
+    engines.text = ""
+    call = _ask(hass)
+    await _answer_question(panel)
+
+    with pytest.raises(HomeAssistantError):
+        await asyncio.wait_for(call, 10)
+    assert hass.states.get("assist_satellite.house_touch_voice").state == "idle"
