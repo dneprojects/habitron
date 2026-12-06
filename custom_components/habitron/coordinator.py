@@ -197,6 +197,8 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
 
         # Whether the last host poll answered; host poll errors are swallowed.
         self.host_readings_ok: bool = True
+        # Read once per router fault: the read switches the router out of operate.
+        self._router_errors: str | None = None
         self._stream_crc: dict[str, int] = {}
 
         self._hbtn_version = "0.0.0"
@@ -598,8 +600,11 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         """Raise or clear the repair issue for a router system error."""
         issue_id = f"router_system_error_{self.router.uid}"
         if self.router.sys_ok:
+            self._router_errors = None
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
             return
+        if self._router_errors is None:
+            self._router_errors = await self._async_module_errors()
         ir.async_create_issue(
             self.hass,
             DOMAIN,
@@ -609,7 +614,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             translation_key="router_system_error",
             translation_placeholders={
                 "name": self.smhub_name,
-                "errors": await self._async_module_errors(),
+                "errors": self._router_errors,
             },
         )
 

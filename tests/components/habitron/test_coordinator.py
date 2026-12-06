@@ -240,6 +240,31 @@ async def test_router_issue_lists_the_module_faults(
     assert issue.translation_placeholders["errors"] == expected
 
 
+async def test_router_module_errors_are_read_once_per_fault(
+    hass: HomeAssistant, issue_registry: ir.IssueRegistry
+) -> None:
+    """Reading the errors switches the router, so it happens once per fault."""
+    coord = _make_coord(hass)
+    coord.router = Router(uid="rt_1", sys_ok=False)
+    coord.client.get_module_errors.return_value = {19: 0x01}
+
+    await coord._async_update_data()
+    await coord._async_update_data()
+    assert coord.client.get_module_errors.await_count == 1
+
+    coord.router.sys_ok = True
+    await coord._async_update_data()
+    coord.router.sys_ok = False
+    await coord._async_update_data()
+    assert coord.client.get_module_errors.await_count == 2
+    issue = issue_registry.async_get_issue(DOMAIN, "router_system_error_rt_1")
+    assert issue is not None
+    assert (
+        issue.translation_placeholders["errors"]
+        == "- 19: F1 Timeout Modulkommunikation"
+    )
+
+
 async def test_router_issue_is_cleared_on_unload(
     hass: HomeAssistant, issue_registry: ir.IssueRegistry
 ) -> None:

@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b8
+- Beta. Fixed: with a router system error the module faults were read every 10 s, which switched the router out of operate mode each time; they are now read once per fault.
+
 ## v3.4.9b7
 - Beta. Needs habitron_client 2.7.4.
 - Changed: the repair notice "Router system error" lists the module faults, e.g. "19 Office: F1".

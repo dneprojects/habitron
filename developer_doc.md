@@ -4,6 +4,13 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b8
+
+- `get_module_errors()` switches the router to client/server mode on the hub,
+  so the coordinator reads it once when a router fault starts and caches the
+  text until the router reports healthy again.
+- "Client forced voice pipeline abort" is logged at info.
+
 ## v3.4.9b7
 
 - Router issue: `HabitronClient.get_module_errors()` (habitron_client 2.7.4)

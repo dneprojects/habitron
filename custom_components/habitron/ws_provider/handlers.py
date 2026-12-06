@@ -262,7 +262,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             return
         provider, stream_name = client
 
-        _LOGGER.warning("Client forced voice pipeline abort for %s", stream_name)
+        _LOGGER.info("Client forced voice pipeline abort for %s", stream_name)
         # Cancel task if running
         if pipeline_data := provider.voice_pipelines.pop(stream_name, None):
             if not pipeline_data["task"].done():
