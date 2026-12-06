@@ -22,6 +22,7 @@ from homeassistant.components.update import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -31,6 +32,7 @@ from ._axml import read_apk_version_name
 from ._helpers import hbtn_device_info
 from .const import DOMAIN
 from .coordinator import HabitronConfigEntry, HbtnCoordinator, HbtnFirmwareCoordinator
+from .ws_provider.provider import SIGNAL_CLIENT_CHANGED
 
 PARALLEL_UPDATES = 1
 
@@ -144,21 +146,43 @@ class SCTouchAppUpdate(UpdateEntity):
         self._attr_unique_id = f"{self._module.uid}_app_update"
         self._attr_device_info = hbtn_device_info(module.uid)
 
-        current_version = getattr(self._module, "client_version", None)
-        self._attr_installed_version = (
-            current_version if current_version != "unknown" else None
-        )
-        self._attr_latest_version = None
+        self._attr_installed_version = None
+        self._latest_apk_version: str | None = None
         self._latest_apk_filename: str | None = None
+        self._apply_client_version()
 
     async def async_added_to_hass(self) -> None:
         """Handle entity which is added to Home Assistant."""
         await super().async_added_to_hass()
+        # The panel names its app version when it registers.
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_CLIENT_CHANGED.format(getattr(self._module, "stream_name", "")),
+                self._async_client_changed,
+            )
+        )
         _LOGGER.debug(
             "Entity added, triggering immediate update for %s", self._module.uid
         )
         await self.async_update()
         self._hass.data.setdefault(_TOUCH_APP_ENTITIES, {})[self._module.uid] = self
+
+    @callback
+    def _async_client_changed(self) -> None:
+        """Show the app version a (re)connecting panel reported."""
+        self._apply_client_version()
+        self.async_write_ha_state()
+
+    @callback
+    def _apply_client_version(self) -> None:
+        """Take the reported app version; without a newer APK it is the latest."""
+        module_version = getattr(self._module, "client_version", None)
+        if module_version and module_version != "unknown":
+            self._attr_installed_version = module_version
+        self._attr_latest_version = self._latest_apk_version or (
+            self._attr_installed_version
+        )
 
     async def async_will_remove_from_hass(self) -> None:
         """Stop serving this panel's APK when the entity goes away."""
@@ -282,12 +306,9 @@ class SCTouchAppUpdate(UpdateEntity):
         # The download route serves from here, the checksum is computed here.
         self.firmware_dir = latest_dir or dirs[-1]
 
-        module_version = getattr(self._module, "client_version", None)
-        if module_version and module_version != "unknown":
-            self._attr_installed_version = module_version
-
-        self._attr_latest_version = latest_ver
+        self._latest_apk_version = latest_ver
         self._latest_apk_filename = latest_file
+        self._apply_client_version()
 
         if latest_ver and self._attr_installed_version:
             if parse_version(latest_ver) > parse_version(self._attr_installed_version):
@@ -412,10 +433,12 @@ class HbtnModuleUpdate(CoordinatorEntity[HbtnFirmwareCoordinator], UpdateEntity)
         self._module: Module | Router = module
         self._attr_unique_id = f"{self._module.uid}_firmware_update"
         self.flash_in_progress = False
-        # Installed version is known from setup; latest fills in once polled.
+        # Installed version is known from setup; until the hub names a newer
+        # one, it is also the latest, so the entity shows no update.
         self._attr_installed_version = getattr(module, "sw_version", None) or getattr(
             module, "version", None
         )
+        self._attr_latest_version = self._attr_installed_version
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -456,15 +479,7 @@ class HbtnModuleUpdate(CoordinatorEntity[HbtnFirmwareCoordinator], UpdateEntity)
     @callback
     def _handle_coordinator_update(self) -> None:
         """Reflect the firmware versions read for this module by the coordinator."""
-        versions = self.coordinator.data.get(self._module.uid)
-        if versions is None:
-            return
-        installed, latest = versions
-        if (installed, latest) == (
-            self._attr_installed_version,
-            self._attr_latest_version,
-        ):
-            return
-        self._attr_installed_version = installed
-        self._attr_latest_version = latest
+        # Written also without new versions: availability may have changed.
+        if (versions := self.coordinator.data.get(self._module.uid)) is not None:
+            self._attr_installed_version, self._attr_latest_version = versions
         self.async_write_ha_state()

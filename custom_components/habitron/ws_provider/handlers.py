@@ -20,9 +20,10 @@ from homeassistant.components.camera import WebRTCCandidate
 from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from ..const import DOMAIN
-from .provider import loaded_providers
+from .provider import SIGNAL_CLIENT_CHANGED, loaded_providers
 from .voice_pipeline import run_voice_pipeline
 
 if TYPE_CHECKING:
@@ -720,6 +721,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             # overwrite the version the client gave at registration -- which is
             # what left the app update entity sitting on "0.0.0".
             module.client_version = fw_version
+            async_dispatcher_send(hass, SIGNAL_CLIENT_CHANGED.format(stream_name))
 
         # Fire an event so sensors can listen to it and update their state
         hass.bus.async_fire(
