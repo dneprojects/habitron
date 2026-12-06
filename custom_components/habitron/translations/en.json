@@ -70,7 +70,7 @@
         "data_description": {
           "host": "[%key:component::habitron::config::step::user::data_description::host%]",
           "websock_token": "[%key:component::habitron::config::step::user::data_description::websock_token%]",
-          "panel_user": "Home Assistant user the SC Touch panels log in with. If empty, each panel is bound to the user that first connects it."
+          "panel_user": "Home Assistant user the SC Touch panels log in with, in addition to the user a panel is bound to. If empty, each panel is bound to the user that first connects it."
         },
         "title": "Setup communication"
       }

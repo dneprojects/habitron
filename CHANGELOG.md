@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b15
+- Beta. Changed: with a panel user set in the hub options, a panel's bound user is still accepted, and other users raise the repair notice.
+
 ## v3.4.9b14
 - Beta. Changed: button events use the Home Assistant standard names ("Single press", "Long press start", "Long press end"); finger names are capitalized.
 

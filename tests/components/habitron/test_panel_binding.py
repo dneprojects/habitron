@@ -259,25 +259,47 @@ async def test_configured_panel_user_serves_every_panel(
     real_setup: RealSetup,
     hass_ws_client: WebSocketGenerator,
 ) -> None:
-    """The configured panel user is accepted on all panels, others are not."""
+    """The configured panel user serves all panels; the bound user keeps its own."""
     entry = await _setup(hass, real_setup)
     bound, bound_token = await _non_admin(hass, "Old")
     panel_user, panel_token = await _non_admin(hass, "Smart Touch")
-    _other, other_token = await _non_admin(hass, "Guest")
     await _register(hass_ws_client, hass, bound_token)
     _update(hass, entry, options={**entry.options, CONF_PANEL_USER: panel_user.id})
 
     for stream in (STREAM, STREAM_2):
         _client, result = await _register(hass_ws_client, hass, panel_token, stream)
         assert result["success"]
-    # The configured user overrides the existing binding.
-    assert _bindings(entry).users == {}
+    _client, result = await _register(hass_ws_client, hass, bound_token)
 
-    for token in (other_token, bound_token):
-        _client, result = await _register(hass_ws_client, hass, token)
-        assert result["error"]["code"] == "panel_user_not_allowed"
-    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
-    assert bound.id not in _bindings(entry).users.values()
+    assert result["success"]
+    assert _bindings(entry).users == {STREAM: bound.id}
+
+
+@pytest.mark.parametrize(
+    ("stream", "bound_name"), [(STREAM, "'Old'"), (STREAM_2, "'Smart Touch'")]
+)
+async def test_other_user_raises_a_notice_despite_a_panel_user(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    hass_ws_client: WebSocketGenerator,
+    stream: str,
+    bound_name: str,
+) -> None:
+    """With a panel user set, another user is refused with a notice, bound or not."""
+    entry = await _setup(hass, real_setup)
+    _bound, bound_token = await _non_admin(hass, "Old")
+    panel_user, _panel_token = await _non_admin(hass, "Smart Touch")
+    _other, other_token = await _non_admin(hass, "Guest")
+    await _register(hass_ws_client, hass, bound_token)
+    _update(hass, entry, options={**entry.options, CONF_PANEL_USER: panel_user.id})
+
+    _client, result = await _register(hass_ws_client, hass, other_token, stream)
+
+    assert result["error"]["code"] == "panel_user_not_allowed"
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, f"panel_user_changed_{stream}")
+    assert issue is not None
+    assert issue.translation_placeholders is not None
+    assert issue.translation_placeholders["bound"] == bound_name
 
 
 async def test_options_flow_stores_the_panel_user(

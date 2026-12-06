@@ -415,10 +415,9 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 stream_name,
                 connection.user.name,
             )
-            if provider.bindings.panel_user() is None:
-                await provider.bindings.async_report_refused(
-                    stream_name, panel, connection.user
-                )
+            await provider.bindings.async_report_refused(
+                stream_name, panel, connection.user
+            )
             _send_not_allowed(connection, msg["id"], panel)
             return
         await provider.bindings.async_bind(stream_name, connection.user.id)

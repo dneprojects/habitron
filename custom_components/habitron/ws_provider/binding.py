@@ -65,22 +65,21 @@ class PanelBindings:
         """Return whether the user may serve the panel."""
         if user.is_admin:
             return True
-        if panel_user := self.panel_user():
-            return user.id == panel_user
-        bound = self.users.get(stream_name)
-        return bound is None or user.id == bound
+        panel_user = self.panel_user()
+        if user.id == panel_user:
+            return True
+        if (bound := self.users.get(stream_name)) is not None:
+            return user.id == bound
+        # An unbound panel binds its first user only without a panel user.
+        return panel_user is None
 
     async def async_bind(self, stream_name: str, user_id: str) -> None:
         """Bind the panel to the user; the configured panel user needs none."""
         # An allowed user serves the panel again: a refusal notice is stale.
         ir.async_delete_issue(self.hass, DOMAIN, f"{PANEL_ISSUE_PREFIX}{stream_name}")
-        if user_id == self.panel_user():
-            if self.users.pop(stream_name, None) is None:
-                return
-        elif self.users.get(stream_name) == user_id:
+        if user_id == self.panel_user() or self.users.get(stream_name) == user_id:
             return
-        else:
-            self.users[stream_name] = user_id
+        self.users[stream_name] = user_id
         if self._store is not None:
             await self._store.async_save(self.users)
 
@@ -90,8 +89,10 @@ class PanelBindings:
         """Raise the repair issue for a refused user; return its placeholders."""
         if (stream_name, user.id) in self.declined:
             return {}
-        bound = await self.hass.auth.async_get_user(self.users[stream_name])
-        bound_name = (bound.name or bound.id) if bound else self.users[stream_name]
+        # A refusal means the panel has a bound user or a panel user.
+        bound_id = self.users.get(stream_name) or self.panel_user() or ""
+        bound = await self.hass.auth.async_get_user(bound_id)
+        bound_name = (bound.name or bound.id) if bound else bound_id
         # Quoted here: an apostrophe before a placeholder escapes it in the frontend.
         placeholders = {
             "panel": f"'{panel}'",

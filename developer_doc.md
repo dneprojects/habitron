@@ -4,6 +4,15 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b15
+
+- `PanelBindings.allows`: admin, option `panel_user` or the bound user, as
+  documented; the option no longer overrides the binding. An unbound panel
+  binds its first user only without `panel_user`.
+- `async_bind` keeps an existing binding when the panel user registers.
+- Refusals always raise `panel_user_changed_<stream>` (was skipped with
+  `panel_user`); `bound` falls back to the panel user.
+
 ## v3.4.9b14
 
 - `hbtn_event` drops its own single/long press labels: the frontend falls back
