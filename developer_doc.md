@@ -4,6 +4,11 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b12
+
+- `PanelBindings.async_bind` deletes the panel's refusal issue: an allowed
+  user serves the panel again (it stayed until a fix flow, restart or removal).
+
 ## v3.4.9b11
 
 - Announcement ends are credited in order: each URL sent to an app >= 1.5.0

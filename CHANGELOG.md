@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b12
+- Beta. Fixed: the repair notice about a panel's other user stays no longer once the panel's own user is back.
+
 ## v3.4.9b11
 - Beta. Fixed: a late end report of a timed-out announcement no longer cuts the next announcement short.
 - Changed: the repair notice "Router system error" no longer advises a router restart, which does not help with module faults.

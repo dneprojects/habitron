@@ -72,6 +72,8 @@ class PanelBindings:
 
     async def async_bind(self, stream_name: str, user_id: str) -> None:
         """Bind the panel to the user; the configured panel user needs none."""
+        # An allowed user serves the panel again: a refusal notice is stale.
+        ir.async_delete_issue(self.hass, DOMAIN, f"{PANEL_ISSUE_PREFIX}{stream_name}")
         if user_id == self.panel_user():
             if self.users.pop(stream_name, None) is None:
                 return

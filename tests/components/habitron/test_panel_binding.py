@@ -150,6 +150,23 @@ async def test_other_user_refused_until_allowed_in_repairs(
     assert result["success"]
 
 
+async def test_refusal_notice_goes_when_the_bound_user_returns(
+    hass: HomeAssistant, real_setup: RealSetup, hass_ws_client: WebSocketGenerator
+) -> None:
+    """The repair issue disappears once the panel's own user registers again."""
+    await _setup(hass, real_setup)
+    _first, first_token = await _non_admin(hass, "Panel")
+    _other, other_token = await _non_admin(hass, "Guest")
+    await _register(hass_ws_client, hass, first_token)
+    await _register(hass_ws_client, hass, other_token)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is not None
+
+    _client, result = await _register(hass_ws_client, hass, first_token)
+
+    assert result["success"]
+    assert ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID) is None
+
+
 async def test_admin_rebinds_the_panel(
     hass: HomeAssistant,
     real_setup: RealSetup,
