@@ -220,7 +220,10 @@ async def test_a_unit_change_leaves_no_repair_after_the_fix(
         "sensor", DOMAIN, "MOD-1_logic_1", config_entry=entry
     ).entity_id
     issue_id = f"units_changed_{entity_id}"
-    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    # Next full hour: every move goes forward, whatever the wall clock says.
+    start = (dt_util.utcnow() + timedelta(hours=1)).replace(
+        minute=0, second=0, microsecond=0
+    )
 
     freezer.move_to(start + timedelta(minutes=1))
     hass.states.async_set(
