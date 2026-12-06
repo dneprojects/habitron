@@ -31,6 +31,23 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+_WAKE_WORD = probatio.Schema(
+    {
+        probatio.Required("id"): probatio.All(str, probatio.Length(min=1)),
+        probatio.Required("name"): str,
+        probatio.Optional("languages", default=list): [str],
+    },
+    extra=probatio.REMOVE_EXTRA,
+)
+# Panel apps from 1.5.2 report their wake words; all three come together.
+WAKE_WORDS_FIELDS = {
+    probatio.Inclusive("wake_words", "wake_words"): [_WAKE_WORD],
+    probatio.Inclusive("active_wake_words", "wake_words"): [str],
+    probatio.Optional("max_active_wake_words", default=1): probatio.All(
+        int, probatio.Range(min=0)
+    ),
+}
+
 # Bounds the buffered audio when the pipeline stalls.
 AUDIO_QUEUE_SIZE = 256
 
@@ -329,11 +346,18 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         connection.send_result(msg["id"])  # Acknowledge command
 
     @websocket_api.websocket_command(
-        {
-            probatio.Required("type"): "habitron/register_stream",
-            probatio.Required("stream_name"): str,
-            probatio.Required("version"): str,
-        }
+        probatio.All(
+            # Extra keys allowed, so newer panel apps can still register.
+            probatio.Schema(
+                {
+                    probatio.Required("type"): "habitron/register_stream",
+                    probatio.Required("stream_name"): str,
+                    probatio.Required("version"): str,
+                    **WAKE_WORDS_FIELDS,
+                },
+                extra=probatio.ALLOW_EXTRA,
+            )
+        )
     )
     @websocket_api.async_response
     async def handle_register_stream(
@@ -387,6 +411,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                     stream_name,
                 )
         provider.async_set_connection(stream_name, connection)
+        if "wake_words" in msg:
+            provider.async_set_wake_words(stream_name, msg)
         # Register disconnect handler
         connection.subscriptions[msg["id"]] = lambda: _async_on_ws_disconnect(
             provider, stream_name, connection
@@ -703,6 +729,29 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
         connection.send_result(msg["id"])
 
+    @websocket_api.websocket_command(
+        probatio.All(
+            probatio.Schema(
+                {
+                    probatio.Required("type"): "habitron/wake_words",
+                    **WAKE_WORDS_FIELDS,
+                },
+                extra=probatio.ALLOW_EXTRA,
+            )
+        )
+    )
+    @websocket_api.async_response
+    async def handle_wake_words(
+        hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+    ) -> None:
+        """Store the wake words the panel reports."""
+        if not (client := _client_or_send_error(connection, msg)):
+            return
+        provider, stream_name = client
+        if "wake_words" in msg:
+            provider.async_set_wake_words(stream_name, msg)
+        connection.send_result(msg["id"])
+
     # --- REGISTRATION OF ALL HANDLERS ---
     websocket_api.async_register_command(hass, handle_register_stream)
     websocket_api.async_register_command(hass, handle_webrtc_answer)
@@ -719,3 +768,4 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
     websocket_api.async_register_command(hass, handle_media_previous_track)
     websocket_api.async_register_command(hass, handle_tts_playback_finished)
     websocket_api.async_register_command(hass, handle_report_state)
+    websocket_api.async_register_command(hass, handle_wake_words)

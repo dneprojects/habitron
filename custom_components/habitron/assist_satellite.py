@@ -13,7 +13,6 @@ from homeassistant.components.assist_satellite import (
     AssistSatelliteConfiguration,
     AssistSatelliteEntity,
     AssistSatelliteEntityFeature,
-    AssistSatelliteWakeWord,
 )
 from homeassistant.components.assist_satellite.entity import AssistSatelliteState  # pylint: disable=home-assistant-component-root-import
 from homeassistant.components.stt import AudioChannels, AudioFormats, AudioSampleRates
@@ -22,7 +21,10 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from ._helpers import hbtn_device_info
@@ -30,6 +32,7 @@ from .const import DOMAIN, SIGNAL_SATELLITE_LISTENING
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .ws_provider import HabitronWebRTCProvider
 from .ws_provider.entity import HbtnPanelEntity
+from .ws_provider.provider import SIGNAL_WAKE_WORDS
 
 if TYPE_CHECKING:
     from .ws_provider.voice_pipeline import PanelRun
@@ -40,6 +43,7 @@ REPORTS_ANNOUNCEMENT_END = (1, 5, 0)
 # Upper bounds for the panel to report the end of a playback.
 PREANNOUNCE_TIMEOUT = 15
 ANNOUNCEMENT_TIMEOUT = 70
+WAKE_WORD_TIMEOUT = 5
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,6 +110,7 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         self.recognition_disabled = False
         self.panel_run: PanelRun | None = None
         self._playback_done: asyncio.Event | None = None
+        self._wake_words_confirmed: asyncio.Event | None = None
 
     @property
     def pipeline_entity_id(self) -> str | None:
@@ -130,6 +135,13 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         """Register with the provider."""
         await super().async_added_to_hass()
         self._provider.register_assist_satellite(self)
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_WAKE_WORDS.format(self._stream_name),
+                self._wake_words_updated,
+            )
+        )
 
     async def async_will_remove_from_hass(self) -> None:
         """Leave the provider."""
@@ -231,18 +243,48 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
             await asyncio.sleep(0.2)
         await self._async_play(url)
 
-    # The following methods are required by the base class but can be minimal
-    # if your device doesn't support on-device wake word or VAD configuration.
     @callback
     def async_get_configuration(self) -> AssistSatelliteConfiguration:
-        """Return the current pipeline configuration for this satellite."""
-        wake_word = AssistSatelliteWakeWord("ok_home", "OK, home", ["de"])
-        return AssistSatelliteConfiguration([wake_word], ["OK, home"], 1)
+        """Return the wake words the panel reported, if it did."""
+        return self._provider.wake_words.get(
+            self._stream_name, AssistSatelliteConfiguration([], [], 1)
+        )
 
     async def async_set_configuration(
         self, config: AssistSatelliteConfiguration
     ) -> None:
-        """Set the pipeline configuration for this satellite."""
+        """Activate a wake word on the panel and wait for its confirmation."""
+        confirmed = self._wake_words_confirmed = asyncio.Event()
+        try:
+            await self._provider.async_send_json_message(
+                self._stream_name,
+                {
+                    "type": "habitron/set_wake_words",
+                    "payload": {"active_wake_words": config.active_wake_words},
+                },
+            )
+            await asyncio.wait_for(confirmed.wait(), WAKE_WORD_TIMEOUT)
+        except TimeoutError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="wake_word_not_confirmed"
+            ) from err
+        finally:
+            if self._wake_words_confirmed is confirmed:
+                self._wake_words_confirmed = None
+        active = self.async_get_configuration().active_wake_words
+        if config.active_wake_words and config.active_wake_words[0] not in active:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="wake_word_rejected",
+                translation_placeholders={"wake_word": config.active_wake_words[0]},
+            )
+
+    @callback
+    def _wake_words_updated(self) -> None:
+        """Confirm a pending change and show the panel's wake words."""
+        if self._wake_words_confirmed is not None:
+            self._wake_words_confirmed.set()
+        self.async_write_ha_state()
 
     async def respond_no_text_recognized(self) -> None:
         """Handle 'no text recognized' scenario."""

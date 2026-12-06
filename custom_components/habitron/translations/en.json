@@ -479,6 +479,16 @@
       }
     },
     "select": {
+      "wake_word": {
+        "name": "Wake word",
+        "state": {
+          "hallo_habitron": "Hallo Habitron",
+          "hey_smarty": "Hey Smarty",
+          "ok_house": "OK House",
+          "ok_touch": "OK Touch",
+          "smart_touch": "Smart Touch"
+        }
+      },
       "pipeline": {
         "name": "Assistant",
         "state": {
@@ -760,6 +770,12 @@
     },
     "webrtc_snapshot_timeout": {
       "message": "Snapshot request timed out."
+    },
+    "wake_word_not_confirmed": {
+      "message": "The panel did not confirm the wake word."
+    },
+    "wake_word_rejected": {
+      "message": "The panel did not activate the wake word {wake_word}."
     },
     "panel_user_not_allowed": {
       "message": "Panel {panel} is bound to another Home Assistant user."

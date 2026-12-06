@@ -16,6 +16,10 @@ import uuid
 from habitron_client import Router, SmartController
 from webrtc_models import RTCIceCandidateInit
 
+from homeassistant.components.assist_satellite import (
+    AssistSatelliteConfiguration,
+    AssistSatelliteWakeWord,
+)
 from homeassistant.components.camera import (
     Camera,
     WebRTCAnswer,
@@ -48,6 +52,7 @@ DATA_PROVIDERS: HassKey[list[HabitronWebRTCProvider]] = HassKey(
 )
 DATA_HANDLERS_REGISTERED: HassKey[bool] = HassKey(f"{DOMAIN}_ws_handlers")
 SIGNAL_CLIENT_CHANGED = f"{DOMAIN}_client_changed_{{}}"
+SIGNAL_WAKE_WORDS = f"{DOMAIN}_wake_words_{{}}"
 
 
 def loaded_providers(hass: HomeAssistant) -> list[HabitronWebRTCProvider]:
@@ -81,6 +86,7 @@ class HabitronWebRTCProvider:
         self.media_players: dict[str, HbtnMediaPlayer] = {}
         self.assist_satellites: dict[str, HbtnAssistSat] = {}
         self.voice_pipelines: dict[str, dict[str, Any]] = {}
+        self.wake_words: dict[str, AssistSatelliteConfiguration] = {}
         hass.data.setdefault(DATA_PROVIDERS, []).append(self)
 
     async def async_load_bindings(self) -> None:
@@ -126,6 +132,23 @@ class HabitronWebRTCProvider:
         self.active_ws_connections.clear()
         self.media_players.clear()
         self.assist_satellites.clear()
+
+    @callback
+    def async_set_wake_words(self, stream_name: str, msg: dict[str, Any]) -> None:
+        """Store the wake words a panel reported and tell its entities."""
+        self.wake_words[stream_name] = AssistSatelliteConfiguration(
+            available_wake_words=[
+                AssistSatelliteWakeWord(
+                    id=word["id"],
+                    wake_word=word["name"],
+                    trained_languages=word["languages"],
+                )
+                for word in msg["wake_words"]
+            ],
+            active_wake_words=msg["active_wake_words"],
+            max_active_wake_words=msg["max_active_wake_words"],
+        )
+        async_dispatcher_send(self.hass, SIGNAL_WAKE_WORDS.format(stream_name))
 
     @callback
     def async_set_connection(

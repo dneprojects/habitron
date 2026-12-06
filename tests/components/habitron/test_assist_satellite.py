@@ -161,18 +161,13 @@ async def test_async_announce_without_player_raises() -> None:
     assert err.value.translation_key == "panel_player_missing"
 
 
-async def test_async_get_configuration_returns_de_wake_word() -> None:
-    """async_get_configuration returns the German "OK, home" wake word."""
+async def test_configuration_is_empty_until_the_panel_reports() -> None:
+    """Without reported wake words the configuration offers none."""
     sat = _make_sat()
+    sat._provider.wake_words = {}
     config = sat.async_get_configuration()
-    assert config is not None
-    assert any(ww.id == "ok_home" for ww in config.available_wake_words)
-
-
-async def test_async_set_configuration_is_a_no_op() -> None:
-    """async_set_configuration is a placeholder; just verify it does not raise."""
-    sat = _make_sat()
-    await sat.async_set_configuration(MagicMock())
+    assert config.available_wake_words == []
+    assert config.active_wake_words == []
 
 
 async def test_respond_no_text_recognized_runs_internal_announce() -> None:

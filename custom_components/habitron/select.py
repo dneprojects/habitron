@@ -1,5 +1,6 @@
 """Platform for select integration."""
 
+from dataclasses import replace
 import logging
 from typing import cast
 
@@ -9,8 +10,12 @@ from homeassistant.components.assist_pipeline import (
     AssistPipelineSelect,
     VadSensitivitySelect,
 )
+from homeassistant.components.assist_satellite import AssistSatelliteConfiguration
 from homeassistant.components.select import SelectEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -19,6 +24,9 @@ from ._helpers import async_subscribe_member, habitron_command, hbtn_device_info
 from .const import ATTR_MESSAGE_ID, CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
 from .coordinator import HabitronConfigEntry, HbtnCoordinator, LoggingLevels
 from .sea import SEA_SELECTS, SeaConfigEntry, SeaSelect
+from .ws_provider import HabitronWebRTCProvider
+from .ws_provider.entity import HbtnPanelEntity
+from .ws_provider.provider import SIGNAL_WAKE_WORDS
 
 PARALLEL_UPDATES = 1
 _LOGGER = logging.getLogger(__name__)
@@ -79,6 +87,10 @@ async def async_setup_entry(
         ):
             new_devices.append(HbtnAssistPipelineSelect(hass, hbt_module))
             new_devices.append(HbtnVadSensitivitySelect(hass, hbt_module))
+            if coordinator.ws_provider is not None:
+                new_devices.append(
+                    HbtnWakeWordSelect(hbt_module, coordinator.ws_provider)
+                )
         if hbt_module.messages:
             new_devices.append(HbtnStoredMessageSelect(hbt_module, coordinator))
         if hbt_module.mod_type[:16] == "Smart Controller" and hbt_module.group != 0:
@@ -335,3 +347,70 @@ class HbtnVadSensitivitySelect(VadSensitivitySelect):
         """Initialize the VAD sensitivity select on the panel's device."""
         super().__init__(hass, module.uid)
         self._attr_device_info = hbtn_device_info(module.uid)
+
+
+class HbtnWakeWordSelect(HbtnPanelEntity, SelectEntity):
+    """The wake word a panel listens for, once its app reports them."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "wake_word"
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_should_poll = False
+
+    def __init__(
+        self, module: SmartController, provider: HabitronWebRTCProvider
+    ) -> None:
+        """Initialize the wake word select on the panel's device."""
+        self._provider = provider
+        self._stream_name = module.stream_name
+        self._attr_unique_id = f"{module.uid}-wake_word"
+        self._attr_device_info = hbtn_device_info(module.uid)
+
+    @property
+    def _config(self) -> AssistSatelliteConfiguration | None:
+        return self._provider.wake_words.get(self._stream_name)
+
+    @property
+    def available(self) -> bool:
+        """Return True once the connected panel reported its wake words."""
+        return super().available and bool(
+            self._config and self._config.available_wake_words
+        )
+
+    @property
+    def options(self) -> list[str]:
+        """Return the ids of the panel's wake words."""
+        config = self._config
+        return [word.id for word in config.available_wake_words] if config else []
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the active wake word."""
+        config = self._config
+        active = config.active_wake_words if config else []
+        return next((word for word in active if word in self.options), None)
+
+    async def async_added_to_hass(self) -> None:
+        """Follow the wake words the panel reports."""
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_WAKE_WORDS.format(self._stream_name),
+                self.async_write_ha_state,
+            )
+        )
+
+    async def async_select_option(self, option: str) -> None:
+        """Activate the wake word on the panel."""
+        if (
+            satellite := self._provider.assist_satellites.get(self._stream_name)
+        ) is None or (config := self._config) is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="webrtc_no_active_client",
+                translation_placeholders={"stream_name": self._stream_name},
+            )
+        await satellite.async_set_configuration(
+            replace(config, active_wake_words=[option])
+        )

@@ -482,6 +482,16 @@
       }
     },
     "select": {
+      "wake_word": {
+        "name": "Aktivierungswort",
+        "state": {
+          "hallo_habitron": "Hallo Habitron",
+          "hey_smarty": "Hey Smarty",
+          "ok_house": "OK House",
+          "ok_touch": "OK Touch",
+          "smart_touch": "Smart Touch"
+        }
+      },
       "pipeline": {
         "name": "Assistent",
         "state": {
@@ -763,6 +773,12 @@
     },
     "webrtc_snapshot_timeout": {
       "message": "Zeitüberschreitung bei der Snapshot-Anfrage."
+    },
+    "wake_word_not_confirmed": {
+      "message": "Das Panel hat das Aktivierungswort nicht bestätigt."
+    },
+    "wake_word_rejected": {
+      "message": "Das Panel hat das Aktivierungswort {wake_word} nicht aktiviert."
     },
     "panel_user_not_allowed": {
       "message": "Panel {panel} ist an einen anderen Home-Assistant-Benutzer gebunden."
