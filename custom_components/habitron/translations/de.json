@@ -562,9 +562,6 @@
             "state": {
               "inactive": "Inaktiv",
               "finger": "Finger erkannt",
-              "single_press": "kurz gedrückt",
-              "long_press_start": "Langer Druck begonnen",
-              "long_press_end": "langer Tastendruck beendet",
               "left_pinky": "Kleiner Finger links",
               "left_ring": "Ringfinger links",
               "left_middle": "Mittelfinger links",

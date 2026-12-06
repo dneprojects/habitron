@@ -4,6 +4,12 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b14
+
+- `hbtn_event` drops its own single/long press labels: the frontend falls back
+  to the `event` button device-class texts. English finger names capitalized
+  ("Left ring finger"); fingers have no standard texts.
+
 ## v3.4.9b13
 
 - `sc_system_command` raises `unknown_device` (ServiceValidationError) for a

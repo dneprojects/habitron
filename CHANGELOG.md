@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b14
+- Beta. Changed: button events use the Home Assistant standard names ("Single press", "Long press start", "Long press end"); finger names are capitalized.
+
 ## v3.4.9b13
 - Beta. Changed: "Smart Touch system command" fails for an unknown device or a panel that is not connected instead of reporting success.
 
