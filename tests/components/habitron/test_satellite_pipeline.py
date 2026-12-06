@@ -180,6 +180,25 @@ async def test_announce_times_out(hass: HomeAssistant, panel: Any) -> None:
     await _receive(panel, "habitron/voice_play_announcement")
 
 
+async def test_late_end_report_does_not_end_the_next_announcement(
+    hass: HomeAssistant, panel: Any
+) -> None:
+    """The panel's late report for a timed-out announcement ends only that one."""
+    satellite = _satellite(hass)
+    with patch.object(assist_satellite, "ANNOUNCEMENT_TIMEOUT", 0.01):
+        await satellite.async_announce(_announcement())
+    await _receive(panel, "habitron/voice_play_announcement")
+
+    task = hass.async_create_task(satellite.async_announce(_announcement()))
+    await _receive(panel, "habitron/voice_play_announcement")
+    await _send(panel, "tts_playback_finished")
+    await asyncio.sleep(0.05)
+    assert not task.done()
+
+    await _send(panel, "tts_playback_finished")
+    await task
+
+
 async def test_announce_needs_a_connected_panel(
     hass: HomeAssistant, real_setup: RealSetup
 ) -> None:

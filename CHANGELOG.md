@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b11
+- Fixed: a late end report of a timed-out announcement no longer cuts the next announcement short.
+
 ## v3.4.9b10
 - Beta. Fixed: "ask question" and "start conversation" on an SC Touch panel did not listen for the reply.
 - Fixed: "ask question" no longer hangs when the panel does not reply; it returns no answer after 15 s.

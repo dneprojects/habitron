@@ -347,7 +347,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 event.set()
 
         if satellite := provider.assist_satellites.get(stream_name):
-            satellite.playback_finished()
+            satellite.playback_finished(connection)
 
         connection.send_result(msg["id"])  # Acknowledge command
 

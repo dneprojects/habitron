@@ -1,6 +1,8 @@
 """Assist satellite platform for Habitron integration."""
 
 import asyncio
+from collections import deque
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
 import logging
@@ -51,6 +53,15 @@ WAKE_WORD_TIMEOUT = 5
 REPLY_TIMEOUT = 15
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(eq=False)
+class _OwedEnd:
+    """An announcement the panel still owes its end report."""
+
+    connection: object
+    done: asyncio.Event = field(default_factory=asyncio.Event)
+    expired: bool = False
 
 
 async def async_setup_entry(
@@ -114,7 +125,8 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         self._not_recognized = False
         self.recognition_disabled = False
         self.panel_run: PanelRun | None = None
-        self._playback_done: asyncio.Event | None = None
+        # Oldest first: the panel reports the ends in the order it got the URLs.
+        self._owed_ends: deque[_OwedEnd] = deque()
         self._wake_words_confirmed: asyncio.Event | None = None
         self._reply_started = False
         self._reply_timeout: CALLBACK_TYPE | None = None
@@ -177,10 +189,19 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         self.set_idle()
 
     @callback
-    def playback_finished(self) -> None:
-        """Handle the panel reporting the end of a playback."""
-        if self._playback_done is not None:
-            self._playback_done.set()
+    def playback_finished(self, connection: object | None = None) -> None:
+        """Credit the panel's end report to the oldest announcement owed one."""
+        owed = self._owed_ends
+        # An expired announcement sent on an earlier connection never gets its end.
+        while (
+            connection is not None
+            and owed
+            and owed[0].expired
+            and owed[0].connection is not connection
+        ):
+            owed.popleft()
+        if owed:
+            owed.popleft().done.set()
         elif self.state == AssistSatelliteState.RESPONDING:
             self.tts_response_finished()
 
@@ -193,17 +214,22 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
 
     async def _async_play_and_wait(self, url: str, timeout: float) -> None:
         """Play a URL on the panel and wait until it reports the end."""
-        done = self._playback_done = asyncio.Event()
+        owed = _OwedEnd(self._provider.active_ws_connections.get(self._stream_name))
+        self._owed_ends.append(owed)
         try:
             await self._async_play(url)
-            await asyncio.wait_for(done.wait(), timeout)
+        except BaseException:
+            self._owed_ends.remove(owed)
+            raise
+        try:
+            await asyncio.wait_for(owed.done.wait(), timeout)
         except TimeoutError:
             _LOGGER.warning(
                 "Panel %s did not report the end of the playback", self._stream_name
             )
         finally:
-            if self._playback_done is done:
-                self._playback_done = None
+            # Still queued: its late end report must not end a later announcement.
+            owed.expired = not owed.done.is_set()
 
     async def _async_play(self, url: str) -> None:
         """Send a URL to the panel's announcement player."""

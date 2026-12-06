@@ -4,6 +4,15 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b11
+
+- Announcement ends are credited in order: each URL sent to an app >= 1.5.0
+  owes one `tts_playback_finished`; a report goes to the oldest owed URL, also
+  one that already timed out, so a late report cannot end a later
+  announcement. Owed ends of timed-out URLs sent on an earlier connection are
+  dropped (lost with it); an unsent URL owes nothing. No age limit: the app
+  reports every URL, also on errors, and may play one for up to 10 min.
+
 ## v3.4.9b10
 
 - `async_start_conversation` sends `habitron/voice_activate_request` (the

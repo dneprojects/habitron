@@ -113,7 +113,7 @@ async def test_old_app_gets_both_urls_without_waiting(version: str) -> None:
         await sat.async_announce(_announcement())
     assert _sent_urls(sat) == ["http://pre", "http://main"]
     sleep.assert_awaited_once_with(0.2)
-    assert sat._playback_done is None
+    assert not sat._owed_ends
 
 
 @pytest.mark.parametrize("version", ["1.5.0", "1.10.2"])
@@ -131,13 +131,13 @@ async def test_new_app_is_waited_for_per_url(version: str) -> None:
 
     sat.playback_finished()
     await task
-    assert sat._playback_done is None
+    assert not sat._owed_ends
 
 
-async def test_new_app_timeout_warns_and_next_announce_works(
+async def test_late_end_report_counts_for_the_expired_announcement(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A missing end report times out with a warning and blocks nothing after."""
+    """An end report after the timeout belongs to the expired URLs, not the next."""
     sat = _make_sat()
     with (
         patch.object(assist_satellite, "PREANNOUNCE_TIMEOUT", 0.01),
@@ -145,11 +145,57 @@ async def test_new_app_timeout_warns_and_next_announce_works(
     ):
         await sat.async_announce(_announcement())
     assert caplog.text.count("did not report the end of the playback") == 2
-    assert sat._playback_done is None
 
-    _panel_reports_playback_end(sat)
-    await sat.async_announce(_announcement())
-    assert _sent_urls(sat) == ["http://pre", "http://main"]
+    task = asyncio.ensure_future(sat.async_announce(_announcement(preannounce=None)))
+    await asyncio.sleep(0)
+    sat.playback_finished()
+    sat.playback_finished()
+    await asyncio.sleep(0)
+    assert not task.done()
+
+    sat.playback_finished()
+    await task
+    assert not sat._owed_ends
+
+
+async def test_reconnected_panel_drops_ends_owed_on_the_old_connection() -> None:
+    """End reports lost with the old connection do not hold up new announcements."""
+    sat = _make_sat()
+    old, new = object(), object()
+    sat._provider.active_ws_connections = {"touch_1_5": old}
+    with patch.object(assist_satellite, "ANNOUNCEMENT_TIMEOUT", 0.01):
+        await sat.async_announce(_announcement(preannounce=None))
+
+    sat._provider.active_ws_connections = {"touch_1_5": new}
+    task = asyncio.ensure_future(sat.async_announce(_announcement(preannounce=None)))
+    await asyncio.sleep(0)
+    sat.playback_finished(new)
+    await task
+    assert not sat._owed_ends
+
+
+async def test_end_report_after_reconnect_ends_the_running_announcement() -> None:
+    """A panel that reconnects while playing still ends the announcement it plays."""
+    sat = _make_sat()
+    old, new = object(), object()
+    sat._provider.active_ws_connections = {"touch_1_5": old}
+    task = asyncio.ensure_future(sat.async_announce(_announcement(preannounce=None)))
+    await asyncio.sleep(0)
+
+    sat.playback_finished(new)
+    await task
+    assert not sat._owed_ends
+
+
+async def test_unsent_announcement_owes_no_end() -> None:
+    """A URL that never reached the panel is not waited for later."""
+    sat = _make_sat()
+    sat._provider.async_send_json_message = AsyncMock(
+        side_effect=HomeAssistantError("no panel")
+    )
+    with pytest.raises(HomeAssistantError):
+        await sat.async_announce(_announcement(preannounce=None))
+    assert not sat._owed_ends
 
 
 async def test_async_announce_without_player_raises() -> None:
