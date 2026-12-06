@@ -249,7 +249,14 @@ async def _async_dispatch_sc_command_for_device(
                     "Module %s is missing the stream_name property", module.name
                 )
                 continue
-            await hub.ws_provider.async_send_system_command(stream_id, command, new_ip)
+            if not await hub.ws_provider.async_send_system_command(
+                stream_id, command, new_ip
+            ):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="panel_not_connected",
+                    translation_placeholders={"panel": module.name},
+                )
             return True
     return False
 
@@ -278,7 +285,11 @@ async def _async_sc_system_command(call: ServiceCall) -> None:
     for device_id in target_devices:
         device = dev_reg.async_get(device_id)
         if device is None:
-            continue
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unknown_device",
+                translation_placeholders={"device": device_id},
+            )
         dispatched = await _async_dispatch_sc_command_for_device(
             device.identifiers, hubs, command, new_ip
         )

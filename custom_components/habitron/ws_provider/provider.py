@@ -215,24 +215,19 @@ class HabitronWebRTCProvider:
 
     async def async_send_system_command(
         self, stream_id: str, command: str, new_ip: str | None = None
-    ) -> None:
-        """Send a system command like 'restart' to a specific Habitron client."""
+    ) -> bool:
+        """Send a system command like 'restart'; False if the panel is not connected."""
         ws_connection = self.active_ws_connections.get(stream_id)
-
-        # Log error and abort if client is not connected
         if not ws_connection:
-            _LOGGER.error(
-                "Failed to send command: No client connected for stream %s", stream_id
-            )
-            return
+            return False
 
         payload = {"type": "habitron/system_command", "command": command}
         if new_ip is not None:
             payload["new_ip"] = new_ip
         ws_connection.send_message(payload)
 
-        # Log success
         _LOGGER.info("Sent %s command to client %s", command, stream_id)
+        return True
 
     async def async_handle_async_webrtc_offer(
         self,

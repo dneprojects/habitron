@@ -4,6 +4,13 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b13
+
+- `sc_system_command` raises `unknown_device` (ServiceValidationError) for a
+  target that is no device ID; it was skipped silently (a device name passed).
+- `async_send_system_command` returns False without a connection; the service
+  raises `panel_not_connected` (HomeAssistantError) with the module name.
+
 ## v3.4.9b12
 
 - `PanelBindings.async_bind` deletes the panel's refusal issue: an allowed

@@ -330,3 +330,49 @@ async def test_sc_system_command_service_dispatches_to_touch_module(
         )
 
     mock_send.assert_awaited_once_with("touch_1", "restart", None)
+
+
+async def test_sc_system_command_fails_for_unknown_device(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """A device name instead of a device ID fails instead of doing nothing."""
+    await real_setup(Router(uid="rt_1"))
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            "sc_system_command",
+            {"target_device": "DNs A17", "command": "restart"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "unknown_device"
+    assert exc_info.value.translation_placeholders == {"device": "DNs A17"}
+
+
+async def test_sc_system_command_fails_for_disconnected_panel(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """A Touch module whose panel is not connected fails instead of doing nothing."""
+    module = Module(uid="MOD-T", addr=4, typ=b"\x01\x04", name="Touch")
+    module.stream_name = "touch_1"
+    router = Router(uid="rt_1")
+    router.modules = [module]
+    entry, _client = await real_setup(router)
+    device = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, "MOD-T"), entry.entry_id
+    )
+    assert device is not None
+
+    with pytest.raises(HomeAssistantError) as exc_info:
+        await hass.services.async_call(
+            DOMAIN,
+            "sc_system_command",
+            {"target_device": device.id, "command": "restart"},
+            blocking=True,
+        )
+
+    assert exc_info.value.translation_key == "panel_not_connected"
+    assert exc_info.value.translation_placeholders == {"panel": "Touch"}

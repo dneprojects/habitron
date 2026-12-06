@@ -156,7 +156,7 @@ async def test_async_send_system_command_sends_payload() -> None:
     provider = _make_provider()
     conn = MagicMock()
     provider.active_ws_connections["s1"] = conn
-    await provider.async_send_system_command("s1", "restart")
+    assert await provider.async_send_system_command("s1", "restart") is True
     payload = conn.send_message.call_args.args[0]
     assert payload["type"] == "habitron/system_command"
     assert payload["command"] == "restart"
@@ -173,10 +173,10 @@ async def test_async_send_system_command_includes_new_ip_when_given() -> None:
     assert payload["new_ip"] == "10.0.0.1"
 
 
-async def test_async_send_system_command_logs_when_no_connection() -> None:
-    """A missing connection logs an error and returns without raising."""
+async def test_async_send_system_command_reports_missing_connection() -> None:
+    """A panel without a connection is reported, nothing is sent."""
     provider = _make_provider()
-    await provider.async_send_system_command("ghost", "restart")
+    assert await provider.async_send_system_command("ghost", "restart") is False
 
 
 # ---------- WebRTC offer ----------

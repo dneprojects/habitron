@@ -732,6 +732,12 @@
     "no_hub_loaded": {
       "message": "Habitron-Service aufgerufen, aber kein SmartHub geladen."
     },
+    "unknown_device": {
+      "message": "Unbekanntes Gerät {device}; erwartet wird eine Geräte-ID."
+    },
+    "panel_not_connected": {
+      "message": "Panel {panel} ist nicht verbunden."
+    },
     "no_matching_module": {
       "message": "Kein gültiges Smart-Touch-Modul für Gerät {device_id} gefunden."
     },
