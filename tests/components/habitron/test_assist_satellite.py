@@ -1,10 +1,12 @@
 """Tests for the Habitron assist_satellite platform."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from habitron_client import SmartController
 import pytest
 
+from custom_components.habitron import assist_satellite
 from custom_components.habitron.assist_satellite import HbtnAssistSat, async_setup_entry
 from homeassistant.components.assist_pipeline import PipelineEventType
 
@@ -14,9 +16,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 
-def _make_touch_module(uid: str = "MOD-T") -> MagicMock:
+def _make_touch_module(uid: str = "MOD-T", version: str = "1.5.0") -> MagicMock:
     mod = MagicMock(spec=SmartController)
     mod.uid = uid
+    mod.client_version = version
     mod.name = "Touch 1"
     mod.mod_type = "Smart Controller Touch"
     mod.stream_name = "touch_1_5"
@@ -30,15 +33,17 @@ def _make_provider() -> MagicMock:
     # The media player is registered with the provider (keyed by stream name);
     # the satellite reaches it from there for announcements.
     player = MagicMock()
-    player.process_media_id = AsyncMock(return_value="http://media/file.mp3")
+    player.process_media_id = AsyncMock(side_effect=lambda media: f"http://{media}")
     p.media_players = {"touch_1_5": player}
     return p
 
 
-def _make_sat(hass: HomeAssistant | None = None) -> HbtnAssistSat:
+def _make_sat(
+    hass: HomeAssistant | None = None, version: str = "1.5.0"
+) -> HbtnAssistSat:
     """Construct an HbtnAssistSat with all dependencies stubbed."""
     fake_hass = hass if hass is not None else MagicMock()
-    sat = HbtnAssistSat(_make_touch_module(), _make_provider())
+    sat = HbtnAssistSat(_make_touch_module(version=version), _make_provider())
     sat.hass = fake_hass
     sat.entity_id = "assist_satellite.touch_1"
     return sat
@@ -78,27 +83,73 @@ async def test_async_start_conversation_with_announcement_runs_both() -> None:
     sat.async_announce.assert_awaited_with(announcement)
 
 
+def _announcement(preannounce: str | None = "pre") -> MagicMock:
+    announcement = MagicMock()
+    announcement.preannounce_media_id = preannounce
+    announcement.media_id = "main"
+    return announcement
+
+
+def _sent_urls(sat: HbtnAssistSat) -> list[str]:
+    return [
+        call.args[1]["payload"]["url"]
+        for call in sat._provider.async_send_json_message.await_args_list
+    ]
+
+
 async def test_async_announce_without_preannounce_sends_main_url() -> None:
     """An announcement without a preannounce only emits a single WS message."""
     sat = _make_sat()
-    announcement = MagicMock()
-    announcement.preannounce_media_id = None
-    announcement.media_id = "media-source://x"
     _panel_reports_playback_end(sat)
-    await sat.async_announce(announcement)
-    sat._provider.async_send_json_message.assert_awaited()
-    assert sat._provider.async_send_json_message.await_count == 1
+    await sat.async_announce(_announcement(preannounce=None))
+    assert _sent_urls(sat) == ["http://main"]
 
 
-async def test_async_announce_with_preannounce_sends_both_messages() -> None:
-    """A preannounce is played first followed by the main announcement."""
+@pytest.mark.parametrize("version", ["unknown", "", "1.4.9"])
+async def test_old_app_gets_both_urls_without_waiting(version: str) -> None:
+    """An app that reports no announcement end gets both URLs at once."""
+    sat = _make_sat(version=version)
+    with patch("asyncio.sleep", new=AsyncMock()) as sleep:
+        await sat.async_announce(_announcement())
+    assert _sent_urls(sat) == ["http://pre", "http://main"]
+    sleep.assert_awaited_once_with(0.2)
+    assert sat._playback_done is None
+
+
+@pytest.mark.parametrize("version", ["1.5.0", "1.10.2"])
+async def test_new_app_is_waited_for_per_url(version: str) -> None:
+    """From app 1.5.0 each URL waits for its own end report, in order."""
+    sat = _make_sat(version=version)
+    task = asyncio.ensure_future(sat.async_announce(_announcement()))
+    await asyncio.sleep(0)
+    assert _sent_urls(sat) == ["http://pre"]
+
+    sat.playback_finished()
+    await asyncio.sleep(0)
+    assert _sent_urls(sat) == ["http://pre", "http://main"]
+    assert not task.done()
+
+    sat.playback_finished()
+    await task
+    assert sat._playback_done is None
+
+
+async def test_new_app_timeout_warns_and_next_announce_works(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A missing end report times out with a warning and blocks nothing after."""
     sat = _make_sat()
-    announcement = MagicMock()
-    announcement.preannounce_media_id = "media-source://pre"
-    announcement.media_id = "media-source://main"
+    with (
+        patch.object(assist_satellite, "PREANNOUNCE_TIMEOUT", 0.01),
+        patch.object(assist_satellite, "ANNOUNCEMENT_TIMEOUT", 0.01),
+    ):
+        await sat.async_announce(_announcement())
+    assert caplog.text.count("did not report the end of the playback") == 2
+    assert sat._playback_done is None
+
     _panel_reports_playback_end(sat)
-    await sat.async_announce(announcement)
-    assert sat._provider.async_send_json_message.await_count == 2
+    await sat.async_announce(_announcement())
+    assert _sent_urls(sat) == ["http://pre", "http://main"]
 
 
 async def test_async_announce_without_player_raises() -> None:

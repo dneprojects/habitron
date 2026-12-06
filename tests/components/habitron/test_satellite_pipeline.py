@@ -57,7 +57,7 @@ async def panel(
     register_handlers(hass)
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(
-        {"type": "habitron/register_stream", "stream_name": STREAM, "version": "1"}
+        {"type": "habitron/register_stream", "stream_name": STREAM, "version": "1.5.0"}
     )
     assert (await client.receive_json())["success"]
     return client
@@ -99,8 +99,16 @@ def _announcement(url: str = "http://example.com/a.mp3") -> AssistSatelliteAnnou
 async def test_start_conversation_continues_in_the_reply(
     hass: HomeAssistant, panel: Any
 ) -> None:
-    """The reply run keeps the conversation and its extra system prompt."""
+    """Listening starts after the announcement; the reply keeps the context."""
     satellite = _satellite(hass)
+    provider = satellite._provider
+    sent: list[str] = []
+    send = provider.async_send_json_message
+
+    async def _spy(stream_name: str, msg: dict[str, Any]) -> None:
+        sent.append(msg["type"])
+        await send(stream_name, msg)
+
     pipeline = AsyncMock()
     agent = MagicMock(conversation_engine="conversation.llm")
     with (
@@ -109,6 +117,7 @@ async def test_start_conversation_continues_in_the_reply(
             "homeassistant.components.assist_satellite.entity.async_get_pipeline",
             return_value=agent,
         ),
+        patch.object(provider, "async_send_json_message", new=_spy),
     ):
         call = hass.async_create_task(
             hass.services.async_call(
@@ -125,7 +134,9 @@ async def test_start_conversation_continues_in_the_reply(
         )
         played = await _receive(panel, "habitron/voice_play_announcement")
         assert played["payload"]["url"] == "http://example.com/question.mp3"
+        await asyncio.sleep(0.05)
         assert not call.done()
+        assert sent == ["habitron/voice_play_announcement"]
         await _send(panel, "tts_playback_finished")
         await _receive(panel, "habitron/voice_start_streaming")
         await call

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from typing import TYPE_CHECKING
 
 from habitron_client import SmartController
@@ -32,9 +33,11 @@ if TYPE_CHECKING:
     from .ws_provider.voice_pipeline import PanelRun
 
 PARALLEL_UPDATES = 1
+# Panel app versions from this one report the end of every announcement.
+REPORTS_ANNOUNCEMENT_END = (1, 5, 0)
 # Upper bounds for the panel to report the end of a playback.
-PREANNOUNCE_TIMEOUT = 10
-ANNOUNCEMENT_TIMEOUT = 60
+PREANNOUNCE_TIMEOUT = 15
+ANNOUNCEMENT_TIMEOUT = 70
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -145,14 +148,18 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         elif self.state == AssistSatelliteState.RESPONDING:
             self.tts_response_finished()
 
-    async def _async_play(self, url: str, timeout: float) -> None:
-        """Play a URL on the panel and wait until it has finished."""
+    @property
+    def _reports_announcement_end(self) -> bool:
+        """Return whether the panel app reports the end of an announcement."""
+        version = getattr(self._module, "client_version", None) or ""
+        parts = tuple(int(part) for part in re.findall(r"\d+", version)[:3])
+        return bool(parts) and parts >= REPORTS_ANNOUNCEMENT_END
+
+    async def _async_play_and_wait(self, url: str, timeout: float) -> None:
+        """Play a URL on the panel and wait until it reports the end."""
         done = self._playback_done = asyncio.Event()
         try:
-            await self._provider.async_send_json_message(
-                self._stream_name,
-                {"type": "habitron/voice_play_announcement", "payload": {"url": url}},
-            )
+            await self._async_play(url)
             await asyncio.wait_for(done.wait(), timeout)
         except TimeoutError:
             _LOGGER.warning(
@@ -161,6 +168,13 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         finally:
             if self._playback_done is done:
                 self._playback_done = None
+
+    async def _async_play(self, url: str) -> None:
+        """Send a URL to the panel's announcement player."""
+        await self._provider.async_send_json_message(
+            self._stream_name,
+            {"type": "habitron/voice_play_announcement", "payload": {"url": url}},
+        )
 
     async def async_start_conversation(
         self, start_announcement: AssistSatelliteAnnouncement
@@ -184,15 +198,22 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="panel_player_missing"
             )
-        if announcement.preannounce_media_id:
-            await self._async_play(
-                await media_player.process_media_id(announcement.preannounce_media_id),
-                PREANNOUNCE_TIMEOUT,
-            )
-        await self._async_play(
-            await media_player.process_media_id(announcement.media_id),
-            ANNOUNCEMENT_TIMEOUT,
+        preannounce_url = (
+            await media_player.process_media_id(announcement.preannounce_media_id)
+            if announcement.preannounce_media_id
+            else None
         )
+        url = await media_player.process_media_id(announcement.media_id)
+        if self._reports_announcement_end:
+            if preannounce_url:
+                await self._async_play_and_wait(preannounce_url, PREANNOUNCE_TIMEOUT)
+            await self._async_play_and_wait(url, ANNOUNCEMENT_TIMEOUT)
+            return
+        # Older panel apps report no end of an announcement.
+        if preannounce_url:
+            await self._async_play(preannounce_url)
+            await asyncio.sleep(0.2)
+        await self._async_play(url)
 
     # The following methods are required by the base class but can be minimal
     # if your device doesn't support on-device wake word or VAD configuration.
