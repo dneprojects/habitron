@@ -851,7 +851,7 @@
     },
     "router_system_error": {
       "title": "Router system error on {name}",
-      "description": "The router on {name} reported a system error.\n\nModule faults (address, name):\n{errors}\n\n1. Check that these modules are powered and that their status LED is not signalling a fault.\n2. Check that the bus cabling to the modules is connected and undamaged.\n\nThe issue disappears when the router reports a healthy state again.\nIf it does not, restart the router."
+      "description": "The router on {name} reported a system error.\n\nModule faults (address, name):\n{errors}\n\n1. Check that these modules are powered and that their status LED is not signalling a fault.\n2. Check that the bus cabling to the modules is connected and undamaged.\n\nThe issue disappears when the router reports a healthy state again."
     },
     "module_fault": {
       "title": "Habitron module {module} reports a fault",

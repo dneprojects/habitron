@@ -12,6 +12,8 @@ rationale and implementation detail for each release.
   announcement. Owed ends of timed-out URLs sent on an earlier connection are
   dropped (lost with it); an unsent URL owes nothing. No age limit: the app
   reports every URL, also on errors, and may play one for up to 10 min.
+- Router system error issue: restart advice removed (no help for F1 module
+  communication timeouts).
 - `SCTouchAppUpdate` searches the APK directories again when the panel gets a
   new websocket connection (`register_stream`); version reports and
   disconnects only refresh the shown version. An app hub copies its bundled

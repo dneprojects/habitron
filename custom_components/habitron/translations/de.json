@@ -854,7 +854,7 @@
     },
     "router_system_error": {
       "title": "Router-Systemfehler auf {name}",
-      "description": "Der Router auf {name} meldet einen Systemfehler.\n\nModulfehler (Adresse, Name):\n{errors}\n\n1. Prüfen Sie, ob diese Module mit Strom versorgt sind und ihre Status-LED keinen Fehler anzeigt.\n2. Prüfen Sie, ob die Busverkabelung zu den Modulen angeschlossen und unbeschädigt ist.\n\nDie Meldung verschwindet, wenn der Router wieder einen fehlerfreien Zustand meldet.\nAndernfalls starten Sie den Router neu."
+      "description": "Der Router auf {name} meldet einen Systemfehler.\n\nModulfehler (Adresse, Name):\n{errors}\n\n1. Prüfen Sie, ob diese Module mit Strom versorgt sind und ihre Status-LED keinen Fehler anzeigt.\n2. Prüfen Sie, ob die Busverkabelung zu den Modulen angeschlossen und unbeschädigt ist.\n\nDie Meldung verschwindet, wenn der Router wieder einen fehlerfreien Zustand meldet."
     },
     "module_fault": {
       "title": "Habitron-Modul {module} meldet einen Fehler",
