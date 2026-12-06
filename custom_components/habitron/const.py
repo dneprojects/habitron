@@ -54,3 +54,5 @@ EKEY_FINGER_EVENT_TYPES: Final = {
 SIGNAL_SATELLITE_LISTENING: Final = "habitron_satellite_listening_{}"
 # Options key: id of the HA user every SC Touch panel logs in as.
 CONF_PANEL_USER: Final = "panel_user"
+# Options form field only, never stored.
+CONF_UNBIND_PANELS: Final = "unbind_panels"

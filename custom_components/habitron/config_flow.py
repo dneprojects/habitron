@@ -3,7 +3,7 @@
 import contextlib
 import logging
 import socket
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 
 from habitron_client import (
@@ -37,6 +37,7 @@ from .const import (
     CONF_DEFAULT_HOST,
     CONF_ENTRY_TYPE,
     CONF_PANEL_USER,
+    CONF_UNBIND_PANELS,
     DOMAIN,
     ENTRY_TYPE_SEA,
     KEY_PAIRING,
@@ -46,6 +47,9 @@ from .const import (
 from .coordinator import HabitronConfigEntry, async_hub_macs
 from .pairing import entry_secret, valid_secret
 from .sea import SEA_NAME
+
+if TYPE_CHECKING:
+    from .ws_provider.binding import PanelBindings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -627,6 +631,30 @@ def _is_same_hub(
 class MyOptionsFlowHandler(config_entries.OptionsFlow):
     """Allow to change options of integration while running."""
 
+    def _bindings(self) -> PanelBindings | None:
+        """Return the panel bindings of the loaded hub, if any."""
+        entry = cast(HabitronConfigEntry, self.config_entry)
+        if entry.state is not config_entries.ConfigEntryState.LOADED:
+            return None
+        provider = entry.runtime_data.ws_provider
+        return provider.bindings if provider else None
+
+    async def _bound_panel_options(self) -> list[SelectOptionDict]:
+        """Return the bound panels as 'panel: user' choices."""
+        entry = cast(HabitronConfigEntry, self.config_entry)
+        if not (bindings := self._bindings()) or not (
+            provider := entry.runtime_data.ws_provider
+        ):
+            return []
+        choices = []
+        for stream_name, user_id in bindings.users.items():
+            module = provider.module_by_stream(stream_name)
+            user = await self.hass.auth.async_get_user(user_id)
+            name = (user.name or user.id) if user else user_id
+            label = f"{module.name if module else stream_name}: '{name}'"
+            choices.append(SelectOptionDict(value=stream_name, label=label))
+        return choices
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
@@ -662,6 +690,9 @@ class MyOptionsFlowHandler(config_entries.OptionsFlow):
                     }
                     if panel_user := user_input.pop(CONF_PANEL_USER, None):
                         options[CONF_PANEL_USER] = panel_user
+                    unbind = user_input.pop(CONF_UNBIND_PANELS, [])
+                    if unbind and (bindings := self._bindings()):
+                        await bindings.async_unbind(unbind)
                     self.hass.config_entries.async_update_entry(
                         self.config_entry,
                         data={**self.config_entry.data, **user_input},
@@ -670,6 +701,15 @@ class MyOptionsFlowHandler(config_entries.OptionsFlow):
                     return self.async_create_entry(data=options)
 
         current_config = self.config_entry.data
+        unbind_field: dict[Any, Any] = {}
+        if bound_panels := await self._bound_panel_options():
+            unbind_field[probatio.Optional(CONF_UNBIND_PANELS)] = SelectSelector(
+                SelectSelectorConfig(
+                    options=bound_panels,
+                    multiple=True,
+                    mode=SelectSelectorMode.LIST,
+                )
+            )
 
         return self.async_show_form(
             step_id="init",
@@ -698,6 +738,7 @@ class MyOptionsFlowHandler(config_entries.OptionsFlow):
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
+                    **unbind_field,
                 }
             ),
             errors=errors,

@@ -65,12 +65,14 @@
         "data": {
           "host": "Host-Name oder IP des SmartHub",
           "websock_token": "Token zur Websocket-Authentifizierung",
-          "panel_user": "Panel-Benutzer"
+          "panel_user": "Panel-Benutzer",
+          "unbind_panels": "Panel-Bindungen lösen"
         },
         "data_description": {
           "host": "[%key:component::habitron::config::step::user::data_description::host%]",
           "websock_token": "[%key:component::habitron::config::step::user::data_description::websock_token%]",
-          "panel_user": "Home-Assistant-Benutzer, mit dem sich die SC-Touch-Panels anmelden, zusätzlich zum Benutzer, an den ein Panel gebunden ist. Leer: Jedes Panel wird an den Benutzer gebunden, der es zuerst verbindet."
+          "panel_user": "Home-Assistant-Benutzer, mit dem sich die SC-Touch-Panels anmelden, zusätzlich zum Benutzer, an den ein Panel gebunden ist. Leer: Jedes Panel wird an den Benutzer gebunden, der es zuerst verbindet.",
+          "unbind_panels": "Ausgewählte Panels verlieren beim Speichern ihren gebundenen Benutzer."
         },
         "title": "Einstellungen zur Kommunikation"
       }

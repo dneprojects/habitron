@@ -83,6 +83,13 @@ class PanelBindings:
         if self._store is not None:
             await self._store.async_save(self.users)
 
+    async def async_unbind(self, streams: list[str]) -> None:
+        """Drop the panels' bindings; their next user is bound or asked."""
+        for stream_name in streams:
+            self.users.pop(stream_name, None)
+        if self._store is not None:
+            await self._store.async_save(self.users)
+
     async def async_report_refused(
         self, stream_name: str, panel: str, user: User
     ) -> dict[str, str]:

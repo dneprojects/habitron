@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b16
+- Beta. Added: "Release panel bindings" in the hub options removes a panel's bound user.
+
 ## v3.4.9b15
 - Beta. Changed: with a panel user set in the hub options, a panel's bound user is still accepted, and other users raise the repair notice.
 

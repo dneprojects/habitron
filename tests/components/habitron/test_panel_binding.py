@@ -13,7 +13,12 @@ from pytest_homeassistant.components.repairs import (
 )
 from pytest_homeassistant.typing import ClientSessionGenerator, WebSocketGenerator
 
-from custom_components.habitron.const import CONF_PANEL_USER, DOMAIN, KEY_TOKEN
+from custom_components.habitron.const import (
+    CONF_PANEL_USER,
+    CONF_UNBIND_PANELS,
+    DOMAIN,
+    KEY_TOKEN,
+)
 from custom_components.habitron.ws_provider.binding import PanelBindings
 from custom_components.habitron.ws_provider.handlers import register_handlers
 from homeassistant.components.repairs import DOMAIN as REPAIRS_DOMAIN
@@ -331,6 +336,46 @@ async def test_options_flow_stores_the_panel_user(
     assert mock_config_entry.options[CONF_PANEL_USER] == user.id
     assert CONF_PANEL_USER not in mock_config_entry.data
     mock_reload.assert_called_once_with(mock_config_entry.entry_id)
+
+
+async def test_options_flow_releases_a_panel_binding(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    """An admin releases a panel's binding in the options; its next user is bound."""
+    entry = await _setup(hass, real_setup)
+    _guest, guest_token = await _non_admin(hass, "Guest")
+    other, other_token = await _non_admin(hass, "Smart Touch")
+    await _register(hass_ws_client, hass, guest_token)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"].schema
+    field = next(key for key in schema if key == CONF_UNBIND_PANELS)
+    assert schema[field].config["options"] == [
+        {"value": STREAM, "label": "Touch: 'Guest'"}
+    ]
+    with (
+        patch("custom_components.habitron.config_flow.validate_input"),
+        patch("custom_components.habitron.config_flow._async_dial_host"),
+        patch(
+            "custom_components.habitron.config_flow._async_hub_mac",
+            return_value=entry.unique_id,
+        ),
+        patch.object(hass.config_entries, "async_reload", return_value=True),
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={CONF_HOST: MOCK_HOST, CONF_UNBIND_PANELS: [STREAM]},
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert _bindings(entry).users == {}
+    assert CONF_UNBIND_PANELS not in entry.data
+
+    _client, result = await _register(hass_ws_client, hass, other_token)
+
+    assert result["success"]
+    assert _bindings(entry).users == {STREAM: other.id}
 
 
 UPDATE_DATA = {
