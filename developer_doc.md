@@ -4,6 +4,15 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.9b7
+
+- Router issue: `HabitronClient.get_module_errors()` (habitron_client 2.7.4)
+  fills the `{errors}` placeholder with address, name and fault codes.
+- `async_announce` waits for one `habitron/tts_playback_finished` per URL when
+  the panel app reports version 1.5.0 or later (15 s / 70 s limits); older
+  apps get preannounce, 0.2 s, main, without waiting.
+- `voice_pipeline_start` ends a run that only waits for playback.
+
 ## v3.4.9b6
 
 ### Cleanup and satellite

@@ -3,6 +3,13 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9b7
+- Beta. Needs habitron_client 2.7.4.
+- Changed: the repair notice "Router system error" lists the module faults, e.g. "19 Office: F1".
+- Changed: announcements wait until the panel has played them, with SC Touch app 1.5.0 or later.
+- Fixed: announcements took 60 s and a second one failed.
+- Fixed: a wake word while an answer was still playing was ignored.
+
 ## v3.4.9b6
 - Beta. Needs habitron_client 2.7.3.
 - Fixed: false repair notice "Router system error".
