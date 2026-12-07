@@ -3,6 +3,10 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.10b1
+- Beta. New: at the end of a voice run, an SC Touch panel learns whether text and an intent were recognized, for its wake word clips (SC Touch app 1.5.6).
+- New: an SC Touch panel can store its wake word clips in `config/habitron/wakeword`, at most 500 per panel, when enabled in the app (SC Touch app 1.5.7).
+
 ## v3.4.9
 - Needs Home Assistant 2026.12 and habitron_client 2.7.4; SC Touch app 1.5.2 or later needs this version.
 - New: the integration pairs itself with the Smart Hub app and signs every command; a repair notice appears when the hub refuses the commands or is too old to pair.

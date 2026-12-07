@@ -26,6 +26,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from ..const import DOMAIN
 from .provider import SIGNAL_CLIENT_CHANGED, loaded_providers
 from .voice_pipeline import run_voice_pipeline
+from .wake_word_samples import SAMPLE_ID_PATTERN, sample_folder, store_sample
 
 if TYPE_CHECKING:
     from .provider import HabitronWebRTCProvider
@@ -783,6 +784,50 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             provider.async_set_wake_words(stream_name, msg)
         connection.send_result(msg["id"])
 
+    @websocket_api.websocket_command(
+        probatio.All(
+            probatio.Schema(
+                {
+                    probatio.Required("type"): "habitron/wake_word_sample",
+                    probatio.Required("sample_id"): probatio.Match(SAMPLE_ID_PATTERN),
+                    probatio.Required("meta"): dict,
+                    probatio.Required("audio"): str,
+                },
+                extra=probatio.ALLOW_EXTRA,
+            )
+        )
+    )
+    @websocket_api.async_response
+    async def handle_wake_word_sample(
+        hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+    ) -> None:
+        """Keep a wake word clip the panel's user chose to share."""
+        if not (client := _client_or_send_error(connection, msg)):
+            return
+        _provider, stream_name = client
+        try:
+            audio = base64.b64decode(msg["audio"], validate=True)
+        except ValueError:
+            connection.send_error(
+                msg["id"], websocket_api.ERR_INVALID_FORMAT, "audio is not base64"
+            )
+            return
+        try:
+            await hass.async_add_executor_job(
+                store_sample,
+                sample_folder(hass, stream_name),
+                msg["sample_id"],
+                msg["meta"],
+                audio,
+            )
+        except OSError as err:
+            _LOGGER.warning(
+                "Could not store wake word clip of %s: %s", stream_name, err
+            )
+            connection.send_error(msg["id"], "storage_failed", str(err))
+            return
+        connection.send_result(msg["id"])
+
     # --- REGISTRATION OF ALL HANDLERS ---
     websocket_api.async_register_command(hass, handle_register_stream)
     websocket_api.async_register_command(hass, handle_webrtc_answer)
@@ -798,5 +843,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
     websocket_api.async_register_command(hass, handle_media_next_track)
     websocket_api.async_register_command(hass, handle_media_previous_track)
     websocket_api.async_register_command(hass, handle_tts_playback_finished)
+    websocket_api.async_register_command(hass, handle_wake_word_sample)
     websocket_api.async_register_command(hass, handle_report_state)
     websocket_api.async_register_command(hass, handle_wake_words)

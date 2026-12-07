@@ -255,3 +255,54 @@ async def test_cancel_stops_tts_streaming() -> None:
             await task
     await asyncio.sleep(0)
     assert tts_task.cancelled()
+
+
+def _event(event_type: PipelineEventType, data: dict | None = None) -> PipelineEvent:
+    return PipelineEvent(type=event_type, data=data)
+
+
+def _stt_end(text: str) -> PipelineEvent:
+    return _event(PipelineEventType.STT_END, {"stt_output": {"text": text}})
+
+
+def _intent_end(response_type: str) -> PipelineEvent:
+    return _event(
+        PipelineEventType.INTENT_END,
+        {"intent_output": {"response": {"response_type": response_type}}},
+    )
+
+
+STT_START = _event(PipelineEventType.STT_START)
+
+
+@pytest.mark.parametrize(
+    ("events", "text_recognized", "intent_recognized"),
+    [
+        ([], None, None),
+        ([STT_START], False, False),
+        ([STT_START, _stt_end("  ")], False, False),
+        ([STT_START, _stt_end("Licht an")], True, False),
+        ([STT_START, _stt_end("Licht an"), _intent_end("action_done")], True, True),
+        ([STT_START, _stt_end("Wie spät?"), _intent_end("query_answer")], True, True),
+        ([STT_START, _stt_end("Bla"), _intent_end("error")], True, False),
+    ],
+    ids=["no-run", "stt-only", "blank", "text", "action", "answer", "no-intent"],
+)
+async def test_run_reports_its_outcome(
+    events: list[PipelineEvent],
+    text_recognized: bool | None,
+    intent_recognized: bool | None,
+) -> None:
+    """The finished message says whether text and intent were recognized."""
+
+    async def _pipeline(*args: object, **kwargs: object) -> None:
+        for event in events:
+            satellite.panel_run.on_event(event)
+
+    satellite = _satellite(_pipeline)
+    connection = MagicMock()
+    await _run(_provider(satellite), connection)
+
+    finished = _finished(connection)
+    assert finished["text_recognized"] is text_recognized
+    assert finished["intent_recognized"] is intent_recognized

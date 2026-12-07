@@ -330,6 +330,8 @@ async def test_run_reaches_the_answer(
     assert finished["error"] == ""
     assert engines.calls == 1
     assert engines.received > 0
+    assert finished["text_recognized"] is True
+    assert finished["intent_recognized"] is True
 
 
 @pytest.fixture

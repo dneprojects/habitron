@@ -62,12 +62,12 @@ def _make_connection(stream_name: str | None = None) -> MagicMock:
 # ---------- register_handlers smoke ----------
 
 
-def test_register_handlers_registers_16_commands() -> None:
-    """16 habitron/* command handlers are registered."""
+def test_register_handlers_registers_17_commands() -> None:
+    """17 habitron/* command handlers are registered."""
     provider = _make_provider()
     register_handlers(provider.hass)
     cmds = [k for k in provider.hass.data["websocket_api"] if k.startswith("habitron/")]
-    assert len(cmds) == 16
+    assert len(cmds) == 17
     assert "habitron/voice_pipeline_abort" in cmds
 
 
@@ -93,6 +93,7 @@ def test_register_handlers_registers_all_expected_commands() -> None:
         "habitron/media_previous_track",
         "habitron/report_state",
         "habitron/wake_words",
+        "habitron/wake_word_sample",
     ):
         assert name in cmds
 

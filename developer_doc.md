@@ -4,6 +4,20 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.10b1
+
+- `habitron/voice_pipeline_finished` carries `text_recognized` and
+  `intent_recognized` (bool, null while unknown), noted by `PanelRun.on_event`:
+  STT start sets both false, STT end with non-blank text sets the first,
+  intent end with a `response_type` other than `error` sets the second. The
+  recognized text stays in HA. Apps up to 1.5.5 ignore the fields.
+- New command `habitron/wake_word_sample` (`sample_id` matching
+  `[A-Za-z0-9_]{1,100}`, `meta` dict, `audio` base64 WAV), only from a
+  registered panel: `wake_word_samples.store_sample` writes `<sample_id>.wav`
+  and `.json` (meta unchanged) to `config/habitron/wakeword/<slug of stream>`
+  in the executor, overwrites a repeated id and drops the oldest ids beyond
+  500. Errors: `invalid_format` (id, base64), `storage_failed` (OSError).
+
 ## v3.4.9
 
 Stable for 3.4.9b16, unchanged.

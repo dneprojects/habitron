@@ -60,11 +60,27 @@ class PanelRun:
         self.provider = provider
         self.stream_name = stream_name
         self.tts_task: asyncio.Task[None] | None = None
+        # Outcome for the panel's wake word clips; None while unknown.
+        self.text_recognized: bool | None = None
+        self.intent_recognized: bool | None = None
 
     @callback
     def on_event(self, event: PipelineEvent) -> None:
-        """Start streaming the TTS audio once the pipeline produced it."""
-        if (
+        """Note the run's outcome and stream the TTS audio once produced."""
+        data = event.data or {}
+        if event.type == PipelineEventType.STT_START:
+            self.text_recognized = False
+            self.intent_recognized = False
+        elif event.type == PipelineEventType.STT_END:
+            text = data.get("stt_output", {}).get("text") or ""
+            self.text_recognized = bool(text.strip())
+        elif event.type == PipelineEventType.INTENT_END:
+            response = data.get("intent_output", {}).get("response", {})
+            self.intent_recognized = response.get("response_type") not in (
+                None,
+                "error",
+            )
+        elif (
             event.type == PipelineEventType.TTS_END
             and event.data
             and (tts_output := event.data.get("tts_output"))
@@ -167,5 +183,10 @@ async def run_voice_pipeline(
         if entry is None or entry["task"] is asyncio.current_task():
             provider.voice_pipelines.pop(stream_name, None)
             connection.send_message(
-                {"type": "habitron/voice_pipeline_finished", "error": last_err}
+                {
+                    "type": "habitron/voice_pipeline_finished",
+                    "error": last_err,
+                    "text_recognized": run.text_recognized,
+                    "intent_recognized": run.intent_recognized,
+                }
             )
