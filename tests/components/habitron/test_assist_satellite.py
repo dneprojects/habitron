@@ -225,16 +225,6 @@ async def test_respond_no_text_recognized_runs_internal_announce() -> None:
     sat.async_internal_announce.assert_awaited()
 
 
-async def test_not_recognized_retry_announces_and_reactivates() -> None:
-    """not_recognized_retry plays Wie bitte? + reactivates the voice request."""
-    sat = _make_sat()
-    sat.async_internal_announce = AsyncMock()
-    with patch("asyncio.sleep", new=AsyncMock()):
-        await sat.not_recognized_retry()
-    sat.async_internal_announce.assert_awaited()
-    sat._provider.async_send_json_message.assert_awaited()
-
-
 def _make_pipeline_event(event_type: object, data: dict | None = None) -> MagicMock:
     event = MagicMock()
     event.type = event_type
@@ -251,14 +241,6 @@ def test_on_pipeline_event_reaches_the_panel_run() -> None:
     sat.panel_run.on_event.assert_called_once_with(event)
 
 
-def test_on_pipeline_event_tts_start_clears_not_recognized() -> None:
-    """A spoken answer resets the not-recognized retry."""
-    sat = _make_sat()
-    sat._not_recognized = True
-    sat.on_pipeline_event(_make_pipeline_event(PipelineEventType.TTS_START))
-    assert sat._not_recognized is False
-
-
 def test_on_pipeline_event_run_end_logs_only() -> None:
     """RUN_END events just log; the entity state isn't touched."""
 
@@ -268,49 +250,39 @@ def test_on_pipeline_event_run_end_logs_only() -> None:
     sat.set_idle.assert_not_called()
 
 
-def test_on_pipeline_event_error_no_text_recognized_first_time() -> None:
-    """An stt-no-text-recognized error toggles _not_recognized + triggers retry."""
-
-    sat = _make_sat()
-    sat._not_recognized = False
-    sat.hass.async_create_task = MagicMock()
-    sat.on_pipeline_event(
-        _make_pipeline_event(
-            PipelineEventType.ERROR, {"code": "stt-no-text-recognized"}
-        )
-    )
-    # Toggles to True and schedules a not_recognized_retry coroutine
-    assert sat._not_recognized is True
-    sat.hass.async_create_task.assert_called()
+STT_START = _make_pipeline_event(PipelineEventType.STT_START)
+SPEECH = _make_pipeline_event(PipelineEventType.STT_VAD_START)
+NO_TEXT = _make_pipeline_event(
+    PipelineEventType.ERROR, {"code": "stt-no-text-recognized"}
+)
 
 
-def test_on_pipeline_event_error_no_text_recognized_second_time() -> None:
-    """A second stt-no-text-recognized triggers the respond_no_text_recognized path."""
-
-    sat = _make_sat()
-    sat._not_recognized = True
-    sat.hass.async_create_task = MagicMock()
-    sat.on_pipeline_event(
-        _make_pipeline_event(
-            PipelineEventType.ERROR, {"code": "stt-no-text-recognized"}
-        )
-    )
-    # Toggles back to False
-    assert sat._not_recognized is False
-    sat.hass.async_create_task.assert_called()
-
-
-@pytest.mark.parametrize("data", [{"code": "other-error"}, None])
-def test_on_pipeline_event_other_error_leaves_state_to_base(
-    data: dict | None,
+@pytest.mark.parametrize(
+    ("events", "question", "announcements"),
+    [
+        ([STT_START, SPEECH, NO_TEXT], False, 1),
+        ([STT_START, NO_TEXT], False, 0),
+        ([STT_START, SPEECH, STT_START, NO_TEXT], False, 0),
+        ([STT_START, SPEECH, NO_TEXT], True, 0),
+        (
+            [STT_START, SPEECH, _make_pipeline_event(PipelineEventType.ERROR)],
+            False,
+            0,
+        ),
+    ],
+    ids=["speech", "silence", "new-run", "question", "other-error"],
+)
+def test_unrecognized_speech_is_answered_once(
+    events: list[MagicMock], question: bool, announcements: int
 ) -> None:
-    """Other errors reset the retry; the base class handles the state."""
+    """Only speech without text gets 'not understood'; nothing listens again."""
     sat = _make_sat()
-    sat._not_recognized = True
-    sat._set_state = MagicMock()
-    sat.on_pipeline_event(_make_pipeline_event(PipelineEventType.ERROR, data))
-    assert sat._not_recognized is False
-    sat._set_state.assert_not_called()
+    sat._ask_question_future = MagicMock() if question else None
+    sat.hass.async_create_task = MagicMock(side_effect=lambda coro: coro.close())
+    for event in events:
+        sat.on_pipeline_event(event)
+    assert sat.hass.async_create_task.call_count == announcements
+    sat._provider.async_send_json_message.assert_not_called()
 
 
 # ---------- async_setup_entry ----------

@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.10b2
+- Beta. Changed: a voice run without recognized text no longer listens again with "Wie, bitte?"; after silence it ends quietly, after unrecognized speech it says "Das habe ich nicht verstanden."
+
 ## v3.4.10b1
 - Beta. New: at the end of a voice run, an SC Touch panel learns whether text and an intent were recognized, for its wake word clips (SC Touch app 1.5.6).
 - New: an SC Touch panel can store its wake word clips in `config/habitron/wakeword`, at most 500 per panel, when enabled in the app (SC Touch app 1.5.7).

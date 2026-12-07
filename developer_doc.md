@@ -4,6 +4,15 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.10b2
+
+- `HbtnAssistSat.on_pipeline_event`: `not_recognized_retry` (announce
+  "Wie, bitte?" and `voice_activate_request`) is gone; on a false wake word it
+  looked like a second trigger. `stt-no-text-recognized` now announces "Das
+  habe ich nicht verstanden." only if `STT_VAD_START` came after the run's
+  `STT_START`, otherwise the run ends quietly; this error is no longer logged
+  as an error. Questions are unchanged.
+
 ## v3.4.10b1
 
 - `habitron/voice_pipeline_finished` carries `text_recognized` and

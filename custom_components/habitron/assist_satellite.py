@@ -122,7 +122,7 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
             AssistSatelliteEntityFeature.ANNOUNCE
             | AssistSatelliteEntityFeature.START_CONVERSATION
         )
-        self._not_recognized = False
+        self._speech_heard = False
         self.recognition_disabled = False
         self.panel_run: PanelRun | None = None
         # Oldest first: the panel reports the ends in the order it got the URLs.
@@ -373,43 +373,19 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
             message="Das habe ich nicht verstanden.", preannounce=False
         )
 
-    async def not_recognized_retry(self) -> None:
-        """Handle 'not recognized' retry scenario."""
-        _LOGGER.warning(
-            "HbtnAssistSat: not_recognized_retry called for %s", self._stream_name
-        )
-        await self.async_internal_announce(message="Wie, bitte?", preannounce=False)
-        await asyncio.sleep(1.5)
-        await self._provider.async_send_json_message(
-            self._stream_name,
-            {
-                "type": "habitron/voice_activate_request",
-                "payload": {"entity_id": self.entity_id},
-            },
-        )
-
     @callback
     def on_pipeline_event(self, event: PipelineEvent) -> None:
-        """Stream TTS to the panel and retry when nothing was understood."""
+        """Stream TTS to the panel and say when speech was not understood."""
         if self.panel_run is not None:
             self.panel_run.on_event(event)
-        if event.type == PipelineEventType.TTS_START:
-            self._not_recognized = False
+        if event.type == PipelineEventType.STT_START:
+            self._speech_heard = False
+        elif event.type == PipelineEventType.STT_VAD_START:
+            self._speech_heard = True
         elif event.type == PipelineEventType.ERROR:
-            _LOGGER.error("HbtnAssistSat: Pipeline error occurred: %s", event.data)
-            if (
-                event.data
-                and event.data.get("code") == "stt-no-text-recognized"
-                # A question ends on its own; asking again would cancel it.
-                and self._ask_question_future is None
-            ):
-                # First miss asks again, the second one gives up.
-                retry = not self._not_recognized
-                self._not_recognized = retry
-                self.hass.async_create_task(
-                    self.not_recognized_retry()
-                    if retry
-                    else self.respond_no_text_recognized()
-                )
-            else:
-                self._not_recognized = False
+            if (event.data or {}).get("code") != "stt-no-text-recognized":
+                _LOGGER.error("HbtnAssistSat: Pipeline error occurred: %s", event.data)
+            # Silence after the wake word is most likely a false trigger: end
+            # quietly. A question ends on its own.
+            elif self._speech_heard and self._ask_question_future is None:
+                self.hass.async_create_task(self.respond_no_text_recognized())
