@@ -3,6 +3,25 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.9
+- Needs Home Assistant 2026.12 and habitron_client 2.7.4; SC Touch app 1.5.2 or later needs this version.
+- New: the integration pairs itself with the Smart Hub app and signs every command; a repair notice appears when the hub refuses the commands or is too old to pair.
+- Changed: event type `long_press` is now `long_press_start`; input device triggers are replaced by the button triggers "Button pressed", "Button held" and "Button hold ended", existing automations keep working.
+- Changed: button events use the Home Assistant standard names ("Single press", "Long press start", "Long press end").
+- Changed: Habitron actions such as hub or module restart need an admin.
+- New: an SC Touch panel accepts its bound user, an admin or the "Panel user" of the hub options; another user raises a repair notice with "Confirm" and "Decline".
+- New: "Release panel bindings" in the hub options removes a panel's bound user.
+- New: per panel selects "Assistant", "Finished speaking detection" and "Wake word" for the voice satellite.
+- Fixed: "ask question" and "start conversation" listen for the reply; announcements wait until the panel has played them.
+- New: repair notice "Router system error" listing the module faults, e.g. "19 Office: F1".
+- Changed: a hub is identified by its LAN MAC; another hub at the stored address is not taken over.
+- Changed: translated entity names; entity ids stay.
+- Changed: the SC Touch app update looks for a newer APK as soon as a panel connects.
+- Changed: "Smart Touch system command" fails for an unknown device or a panel that is not connected.
+- Fixed: wrong or unknown states after a start, stale hub readings, and panels without voice after a start with two hubs.
+- Fixed: set temperature dropped the half degree, the microphone switch never reached its panel, a repeated ekey finger did not fire.
+- Fixed: module firmware update cleared the installed version, deleted HA areas came back, diagnostics showed the hub MAC.
+
 ## v3.4.9b16
 - Beta. Added: "Release panel bindings" in the hub options removes a panel's bound user.
 
