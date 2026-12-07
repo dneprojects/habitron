@@ -4,6 +4,12 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.10b3
+
+- `wake_word_samples.store_sample`: a clip with `meta.kind == "near_miss"`
+  goes to the subfolder `near_miss` and is pruned there on its own; every
+  other kind, or none, stays in the panel folder. Both keep `MAX_SAMPLES`.
+
 ## v3.4.10b2
 
 - `HbtnAssistSat.on_pipeline_event`: `not_recognized_retry` (announce

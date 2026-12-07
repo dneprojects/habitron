@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.10b3
+- Beta. Changed: wake word near misses (SC Touch app 1.5.10) are kept in their own subfolder `near_miss` with their own limit of 500, so they never push out real triggers.
+
 ## v3.4.10b2
 - Beta. Changed: a voice run without recognized text no longer listens again with "Wie, bitte?"; after silence it ends quietly, after unrecognized speech it says "Das habe ich nicht verstanden."
 

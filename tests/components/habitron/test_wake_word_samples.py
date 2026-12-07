@@ -108,6 +108,21 @@ async def test_oldest_clips_beyond_the_limit_are_dropped(
     ]
 
 
+async def test_near_misses_keep_their_own_limit(panel: Any, folder: Path) -> None:
+    """Near misses never push out a trigger, only older near misses."""
+    near_miss = {"id": "ww", "kind": "near_miss"}
+    with patch.object(wake_word_samples, "MAX_SAMPLES", 1):
+        await _send(panel, "ww_1", meta={"id": "ww_1", "kind": "trigger"})
+        await _send(panel, "ww_2", meta=near_miss)
+        await _send(panel, "ww_3", meta=near_miss)
+
+    assert sorted(path.name for path in folder.glob("*.wav")) == ["ww_1.wav"]
+    assert sorted(path.name for path in (folder / "near_miss").iterdir()) == [
+        "ww_3.json",
+        "ww_3.wav",
+    ]
+
+
 @pytest.mark.parametrize(
     ("sample_id", "fields"),
     [("../ww_1", {}), ("ww 1", {}), ("", {}), ("ww_1", {"audio": "no base64!"})],
