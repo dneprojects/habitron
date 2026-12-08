@@ -8,6 +8,14 @@ rationale and implementation detail for each release.
 
 Cleanup from the core review learnings.
 
+- Climate and setpoint number share one `SetValue`. Writing it now calls
+  `notify()` instead of only `async_write_ha_state()`: the next poll sees no
+  change, so the other entity was never told.
+- `HabitronWebRTCProvider.async_fail_requests(stream_name=None)` fails open
+  WebRTC answers and snapshots of one panel (disconnect) or all (`async_close`)
+  with `webrtc_no_active_client`. Snapshot requests now record their stream.
+  Before, a snapshot waited 5 s after a disconnect, and an unload left both
+  kinds waiting for their timeout.
 - CPU frequency suggests GHz with display precision 1. HA keeps the unit an
   existing entity was registered with, so only new entities change; users of
   the old Hz version set the unit in the entity settings.

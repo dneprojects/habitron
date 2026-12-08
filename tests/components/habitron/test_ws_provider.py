@@ -425,6 +425,57 @@ async def test_async_take_snapshot_raises_on_timeout() -> None:
     assert provider.snapshot_futures == {}
 
 
+@pytest.mark.parametrize(
+    "stream_name", [pytest.param(None, id="all"), pytest.param("touch_1", id="panel")]
+)
+async def test_fail_requests_ends_waiting_requests(stream_name: str | None) -> None:
+    """Open stream and snapshot requests fail at once, not after their timeout."""
+    provider = _make_provider()
+    loop = asyncio.get_running_loop()
+    answer, snapshot = loop.create_future(), loop.create_future()
+    provider.webrtc_futures["sess-1"] = answer
+    provider.session_to_stream_map["sess-1"] = "touch_1"
+    provider.snapshot_futures["req-1"] = {"future": snapshot, "stream": "touch_1"}
+
+    provider.async_fail_requests(stream_name)
+
+    assert isinstance(answer.exception(), HomeAssistantError)
+    assert isinstance(snapshot.exception(), HomeAssistantError)
+    assert provider.session_to_stream_map == {}
+    assert provider.webrtc_futures == {}
+
+
+async def test_fail_requests_keeps_other_panels() -> None:
+    """A panel that drops off fails only its own requests."""
+    provider = _make_provider()
+    loop = asyncio.get_running_loop()
+    answer, snapshot = loop.create_future(), loop.create_future()
+    provider.webrtc_futures["sess-2"] = answer
+    provider.session_to_stream_map["sess-2"] = "touch_2"
+    provider.snapshot_futures["req-2"] = {"future": snapshot, "stream": "touch_2"}
+
+    provider.async_fail_requests("touch_1")
+
+    assert not answer.done()
+    assert not snapshot.done()
+    assert provider.session_to_stream_map == {"sess-2": "touch_2"}
+
+
+async def test_unload_ends_a_waiting_snapshot() -> None:
+    """Unloading the entry ends a waiting snapshot instead of letting it time out."""
+    provider = _make_provider()
+    provider.active_ws_connections["touch_1"] = MagicMock()
+    provider.async_send_json_message = AsyncMock()
+    task = asyncio.create_task(provider.async_take_snapshot("touch_1"))
+    await asyncio.sleep(0)
+
+    provider.async_close()
+
+    with pytest.raises(HomeAssistantError) as err:
+        await task
+    assert err.value.translation_key == "webrtc_no_active_client"
+
+
 # ---------- Stream lookup helper ----------
 
 

@@ -88,7 +88,8 @@ class HbtnSetTemperature(CoordinatorEntity[HbtnCoordinator], NumberEntity):
             self._module.addr, self._setval.nmbr + 1, round(value * 10)
         )
         self._setval.value = value
-        self.async_write_ha_state()
+        # The climate entity shows the same setpoint.
+        self._setval.notify()
 
 
 class HbtnAnalogOutput(CoordinatorEntity[HbtnCoordinator], NumberEntity):

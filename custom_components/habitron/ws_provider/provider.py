@@ -61,6 +61,14 @@ def loaded_providers(hass: HomeAssistant) -> list[HabitronWebRTCProvider]:
     return hass.data.get(DATA_PROVIDERS, [])
 
 
+def _no_client(stream_name: str) -> HomeAssistantError:
+    return HomeAssistantError(
+        translation_domain=DOMAIN,
+        translation_key="webrtc_no_active_client",
+        translation_placeholders={"stream_name": stream_name},
+    )
+
+
 def _filter_ipv6_candidates(sdp: str) -> str:
     """Remove IPv6 candidates from an SDP offer."""
     return re.sub(r"a=candidate:.* IP6 .*\r\n", "", sdp)
@@ -125,6 +133,7 @@ class HabitronWebRTCProvider:
             if task is not None and not task.done():
                 task.cancel()
 
+        self.async_fail_requests()
         self.voice_pipelines.clear()
         self.webrtc_futures.clear()
         self.webrtc_send_message_callbacks.clear()
@@ -294,6 +303,19 @@ class HabitronWebRTCProvider:
         self.webrtc_send_message_callbacks.pop(session_id, None)
         self.pending_candidates.pop(session_id, None)
 
+    @callback
+    def async_fail_requests(self, stream_name: str | None = None) -> None:
+        """Fail open stream and snapshot requests of a panel, or of all, at once."""
+        for session_id, stream in list(self.session_to_stream_map.items()):
+            if stream_name in (None, stream):
+                if (fut := self.webrtc_futures.get(session_id)) and not fut.done():
+                    fut.set_exception(_no_client(stream))
+                self.async_close_session(session_id)
+        for request in self.snapshot_futures.values():
+            fut, stream = request["future"], request["stream"]
+            if stream_name in (None, stream) and not fut.done():
+                fut.set_exception(_no_client(stream))
+
     async def async_on_webrtc_candidate(
         self, session_id: str, candidate: RTCIceCandidateInit
     ) -> None:
@@ -325,7 +347,7 @@ class HabitronWebRTCProvider:
 
         request_id = uuid.uuid4().hex
         fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-        self.snapshot_futures[request_id] = {"future": fut}
+        self.snapshot_futures[request_id] = {"future": fut, "stream": stream_name}
         try:
             await self.async_send_json_message(
                 stream_name,

@@ -159,7 +159,10 @@ async def test_register_stream_stores_connection_and_runs_disconnect() -> None:
     provider.session_to_stream_map["sess-A"] = "touch_1"
     provider.pending_candidates["sess-A"] = [pending]
     provider.webrtc_send_message_callbacks["sess-A"] = MagicMock()
+    snapshot = asyncio.Future()
+    provider.snapshot_futures["req-A"] = {"future": snapshot, "stream": "touch_1"}
     conn.subscriptions[1]()
+    assert isinstance(snapshot.exception(), HomeAssistantError)
     assert "touch_1" not in provider.active_ws_connections
     pipeline_task.cancel.assert_called()
     # The future was abandoned with a HomeAssistantError

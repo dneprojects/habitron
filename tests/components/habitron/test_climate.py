@@ -14,6 +14,11 @@ from homeassistant.components.climate import (
     SERVICE_TURN_OFF,
     HVACMode,
 )
+from homeassistant.components.number import (
+    ATTR_VALUE,
+    DOMAIN as NUMBER_DOMAIN,
+    SERVICE_SET_VALUE,
+)
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, ATTR_TEMPERATURE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -30,6 +35,7 @@ from .actuator_models import (
 
 CLIMATE_UID = f"{TOUCH_UID}_climate"
 CLIMATE2_UID = f"{TOUCH_UID}_climate_2"
+SETPOINT2_UID = f"{TOUCH_UID}_set_temperature_2"
 
 
 async def test_climate_state(hass: HomeAssistant, real_setup: RealSetup) -> None:
@@ -117,6 +123,45 @@ async def test_set_half_degree(
     )
     client.set_setpoint.assert_awaited_once_with(TOUCH_ADDR, setpoint_nmbr, 215)
     assert hass.states.get(entity_id).attributes[ATTR_TEMPERATURE] == 21.5
+
+
+@pytest.mark.parametrize(
+    ("domain", "service", "unique_id", "value_key"),
+    [
+        pytest.param(
+            NUMBER_DOMAIN, SERVICE_SET_VALUE, SETPOINT2_UID, ATTR_VALUE, id="number"
+        ),
+        pytest.param(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_TEMPERATURE,
+            CLIMATE2_UID,
+            ATTR_TEMPERATURE,
+            id="climate",
+        ),
+    ],
+)
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_setpoint_shows_on_climate_and_number(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    domain: str,
+    service: str,
+    unique_id: str,
+    value_key: str,
+) -> None:
+    """Climate and number share a setpoint, so setting one updates both."""
+    await real_setup(router_with(touch_controller()))
+
+    await hass.services.async_call(
+        domain,
+        service,
+        {ATTR_ENTITY_ID: entity_id_of(hass, domain, unique_id), value_key: 23.5},
+        blocking=True,
+    )
+    number = hass.states.get(entity_id_of(hass, NUMBER_DOMAIN, SETPOINT2_UID))
+    climate = hass.states.get(entity_id_of(hass, CLIMATE_DOMAIN, CLIMATE2_UID))
+    assert number.state == "23.5"
+    assert climate.attributes[ATTR_TEMPERATURE] == 23.5
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

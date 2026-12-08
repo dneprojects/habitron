@@ -162,7 +162,8 @@ class HbtnClimate(CoordinatorEntity[HbtnCoordinator], ClimateEntity):
             self._module.addr, self._controller_idx + 1, round(temp * 10)
         )
         self._setvalue.value = temp
-        self.async_write_ha_state()
+        # The setpoint number shows the same value.
+        self._setvalue.notify()
 
     @habitron_command
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:

@@ -125,16 +125,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             if not pipeline_data["task"].done():
                 pipeline_data["task"].cancel()
 
-        sessions_to_delete = [
-            s for s, sn in provider.session_to_stream_map.items() if sn == stream_name
-        ]
-        for session_id in sessions_to_delete:
-            if fut := provider.webrtc_futures.pop(session_id, None):
-                if not fut.done():
-                    fut.set_exception(HomeAssistantError("Client disconnected"))
-            provider.webrtc_send_message_callbacks.pop(session_id, None)
-            provider.session_to_stream_map.pop(session_id, None)
-            provider.pending_candidates.pop(session_id, None)
+        provider.async_fail_requests(stream_name)
 
     @websocket_api.websocket_command(
         {
