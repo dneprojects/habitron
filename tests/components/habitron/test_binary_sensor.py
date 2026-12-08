@@ -335,7 +335,10 @@ async def test_listening_sensor_follows_satellite(
     )
     assert entity_id is not None
     assert hass.states.get(entity_id).state == STATE_OFF
-    satellite = entry.runtime_data.ws_provider.assist_satellites[touch.stream_name]
+    provider = entry.runtime_data.ws_provider
+    satellite = provider.assist_satellites[touch.stream_name]
+    # Only a connected panel's satellite has a state to follow.
+    provider.async_set_connection(touch.stream_name, MagicMock())
 
     satellite._internal_on_pipeline_event(PipelineEvent(PipelineEventType.STT_START))
     await hass.async_block_till_done()

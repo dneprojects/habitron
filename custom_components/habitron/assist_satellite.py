@@ -2,27 +2,35 @@
 
 import asyncio
 from collections import deque
+import contextlib
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
 import logging
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from habitron_client import SmartController
 
 from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
 from homeassistant.components.assist_satellite import (
+    DOMAIN as ASSIST_SATELLITE_DOMAIN,
     AssistSatelliteAnnouncement,
+    AssistSatelliteAnswer,
     AssistSatelliteConfiguration,
     AssistSatelliteEntity,
     AssistSatelliteEntityFeature,
 )
-from homeassistant.components.assist_satellite.entity import AssistSatelliteState  # pylint: disable=home-assistant-component-root-import
 from homeassistant.components.stt import AudioChannels, AudioFormats, AudioSampleRates
 from homeassistant.components.tts import TextToSpeechCommonOption
 from homeassistant.const import Platform
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import (
@@ -30,7 +38,7 @@ from homeassistant.helpers.dispatcher import (
     async_dispatcher_send,
 )
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.translation import async_get_translations
 
 from ._helpers import hbtn_device_info
@@ -52,6 +60,9 @@ ANNOUNCEMENT_TIMEOUT = 70
 WAKE_WORD_TIMEOUT = 5
 # Time for the panel to start the reply run of a question.
 REPLY_TIMEOUT = 15
+# Satellite states; the enum is not exported by assist_satellite.
+STATE_LISTENING = "listening"
+STATE_RESPONDING = "responding"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -133,6 +144,8 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         self._wake_words_confirmed: asyncio.Event | None = None
         self._reply_started = False
         self._reply_timeout: CALLBACK_TYPE | None = None
+        # Set to end a question the panel never answers.
+        self._question: asyncio.Event | None = None
 
     @property
     def pipeline_entity_id(self) -> str | None:
@@ -164,6 +177,11 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
                 self._wake_words_updated,
             )
         )
+        self.async_on_remove(
+            async_track_state_change_event(
+                self.hass, self.entity_id, self._state_changed
+            )
+        )
 
     async def async_will_remove_from_hass(self) -> None:
         """Leave the provider."""
@@ -174,24 +192,19 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         await super().async_will_remove_from_hass()
 
     @callback
-    def _set_state(self, state: AssistSatelliteState) -> None:
-        """Set the state and tell the listening sensor."""
-        super()._set_state(state)
+    def _state_changed(self, event: Event[EventStateChangedData]) -> None:
+        """Tell the listening sensor whether the satellite listens."""
+        new_state = event.data["new_state"]
         async_dispatcher_send(
             self.hass,
             SIGNAL_SATELLITE_LISTENING.format(self._stream_name),
-            state == AssistSatelliteState.LISTENING,
+            new_state is not None and new_state.state == STATE_LISTENING,
         )
 
     @callback
     def set_idle(self) -> None:
         """Set the state to idle."""
-        self._set_state(AssistSatelliteState.IDLE)
-
-    async def async_stop_run(self) -> None:
-        """Cancel the running pipeline and return to idle."""
-        await self._cancel_running_pipeline()
-        self.set_idle()
+        self.tts_response_finished()
 
     @callback
     def playback_finished(self, connection: object | None = None) -> None:
@@ -207,7 +220,7 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
             owed.popleft()
         if owed:
             owed.popleft().done.set()
-        elif self.state == AssistSatelliteState.RESPONDING:
+        elif self.state == STATE_RESPONDING:
             self.tts_response_finished()
 
     @property
@@ -258,16 +271,41 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
                 "payload": {"entity_id": self.entity_id},
             },
         )
-        if (question := self._ask_question_future) is not None:
+        if (question := self._question) is not None:
             self._cancel_reply_timeout()
             self._reply_timeout = async_call_later(
                 self.hass, REPLY_TIMEOUT, partial(self._reply_timed_out, question)
             )
 
+    async def async_internal_ask_question(
+        self, *args: Any, **kwargs: Any
+    ) -> AssistSatelliteAnswer | None:
+        """Ask the question, ending it without an answer if the panel never replies."""
+        unanswered = self._question = asyncio.Event()
+        ask = asyncio.ensure_future(
+            super().async_internal_ask_question(*args, **kwargs)
+        )
+        gave_up = asyncio.ensure_future(unanswered.wait())
+        try:
+            await asyncio.wait((ask, gave_up), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            gave_up.cancel()
+            if self._question is unanswered:
+                self._question = None
+            if not ask.done():
+                ask.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await ask
+        if ask.cancelled():
+            raise HomeAssistantError(
+                translation_domain=ASSIST_SATELLITE_DOMAIN, translation_key="no_answer"
+            )
+        return ask.result()
+
     @property
-    def pending_question(self) -> asyncio.Future[str | None] | None:
+    def pending_question(self) -> asyncio.Event | None:
         """Return the question waiting for the panel's reply, if any."""
-        return self._ask_question_future
+        return self._question
 
     @callback
     def reply_started(self) -> None:
@@ -276,16 +314,14 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         self._cancel_reply_timeout()
 
     @callback
-    def resolve_question(self, question: asyncio.Future[str | None] | None) -> None:
+    def resolve_question(self, question: asyncio.Event | None) -> None:
         """End a question that got no reply, so the action returns."""
-        if question is not None and not question.done():
+        if question is not None and not question.is_set():
             _LOGGER.debug("No reply to the question on panel %s", self._stream_name)
-            question.set_result(None)
+            question.set()
 
     @callback
-    def _reply_timed_out(
-        self, question: asyncio.Future[str | None], _now: datetime
-    ) -> None:
+    def _reply_timed_out(self, question: asyncio.Event, _now: datetime) -> None:
         """End the question if the panel never started its reply run."""
         self._reply_timeout = None
         if not self._reply_started:
@@ -397,7 +433,7 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
                 _LOGGER.error("HbtnAssistSat: Pipeline error occurred: %s", event.data)
             # Silence after the wake word is most likely a false trigger: end
             # quietly. A question ends on its own.
-            elif self._speech_heard and self._ask_question_future is None:
+            elif self._speech_heard and self._question is None:
                 self._not_understood = self.hass.async_create_task(
                     self.respond_no_text_recognized()
                 )

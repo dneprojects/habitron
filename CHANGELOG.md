@@ -4,6 +4,7 @@ User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
 ## v3.4.10b5
+- Beta. Changed: the voice satellite uses only public Home Assistant interfaces, so Home Assistant updates are less likely to break it.
 - Beta. Fixed: changing a setpoint on the climate entity or its setpoint number updates the other one at once.
 - Beta. Fixed: a camera snapshot or stream start ends at once when the panel disconnects or the integration reloads, instead of waiting for its timeout.
 - Beta. Changed: the hub's CPU frequency shows in GHz with one decimal on new installations.

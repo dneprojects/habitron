@@ -8,6 +8,14 @@ rationale and implementation detail for each release.
 
 Cleanup from the core review learnings.
 
+- Satellite without private base-class API: the listening signal follows the
+  entity's own state change events instead of overriding `_set_state`
+  (`async_write_ha_state` is final); `set_idle` uses `tts_response_finished`;
+  `async_stop_run` is gone, since cancelling the run task already cancels the
+  awaited `_pipeline_task`. A question is wrapped in `async_internal_ask_question`:
+  an own `asyncio.Event` ends it with core's `no_answer` when the panel never
+  replies, instead of setting `_ask_question_future`. States are compared as
+  strings, since `AssistSatelliteState` is not exported.
 - Climate and setpoint number share one `SetValue`. Writing it now calls
   `notify()` instead of only `async_write_ha_state()`: the next poll sees no
   change, so the other entity was never told.

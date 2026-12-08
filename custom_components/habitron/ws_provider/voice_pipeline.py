@@ -127,7 +127,7 @@ async def run_voice_pipeline(
     them in ``provider.voice_pipelines`` before this runs.
     """
     last_err = ""
-    question: asyncio.Future[str | None] | None = None
+    question: asyncio.Event | None = None
     run = PanelRun(provider, stream_name)
     satellite = provider.assist_satellites.get(stream_name)
     try:
@@ -145,7 +145,8 @@ async def run_voice_pipeline(
         except asyncio.CancelledError:
             if (task := asyncio.current_task()) is not None and task.cancelling():
                 _LOGGER.info("Voice pipeline cancelled for stream '%s'", stream_name)
-                await satellite.async_stop_run()
+                # Cancelling this run cancelled the satellite's pipeline too.
+                satellite.set_idle()
                 raise
             # The satellite itself replaced the run, e.g. for an announcement.
             return

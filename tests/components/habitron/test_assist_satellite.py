@@ -9,9 +9,6 @@ import pytest
 from custom_components.habitron import assist_satellite
 from custom_components.habitron.assist_satellite import HbtnAssistSat, async_setup_entry
 from homeassistant.components.assist_pipeline import PipelineEventType
-
-# AssistSatelliteState is only exposed on the .entity module, mirroring the
-# integration source's own import.
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
@@ -293,7 +290,7 @@ def test_unrecognized_speech_is_answered_once(
 ) -> None:
     """Only speech without text gets 'not understood'; nothing listens again."""
     sat = _make_sat()
-    sat._ask_question_future = MagicMock() if question else None
+    sat._question = asyncio.Event() if question else None
     sat.hass.async_create_task = MagicMock(side_effect=lambda coro: coro.close())
     for event in events:
         sat.on_pipeline_event(event)

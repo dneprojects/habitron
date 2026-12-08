@@ -31,7 +31,6 @@ def _satellite(accept: object = None) -> MagicMock:
     satellite = MagicMock()
     satellite.panel_run = None
     satellite.async_accept_pipeline_from_satellite = AsyncMock(side_effect=accept)
-    satellite.async_stop_run = AsyncMock()
     return satellite
 
 
@@ -103,7 +102,7 @@ async def test_run_reports_unexpected_errors() -> None:
 
 
 async def test_cancelled_run_stops_the_satellite_run() -> None:
-    """Cancelling the run cancels the satellite's pipeline and propagates."""
+    """Cancelling the run returns the satellite to idle and propagates."""
     started = asyncio.Event()
 
     async def _block(*args: object, **kwargs: object) -> None:
@@ -118,7 +117,7 @@ async def test_cancelled_run_stops_the_satellite_run() -> None:
 
     with pytest.raises(asyncio.CancelledError):
         await task
-    satellite.async_stop_run.assert_awaited_once()
+    satellite.set_idle.assert_called_once()
     _finished(connection)
 
 
@@ -127,7 +126,7 @@ async def test_run_replaced_by_the_satellite_ends_quietly() -> None:
     satellite = _satellite(asyncio.CancelledError)
     connection = MagicMock()
     await _run(_provider(satellite), connection)
-    satellite.async_stop_run.assert_not_awaited()
+    satellite.set_idle.assert_not_called()
     assert _finished(connection)["error"] == ""
 
 
