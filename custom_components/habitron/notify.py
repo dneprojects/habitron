@@ -5,7 +5,7 @@ from habitron_client import HbtnCommand, Module
 from homeassistant.components.notify import NotifyEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import entity_platform, entity_registry as er
+from homeassistant.helpers import entity_platform
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -30,24 +30,6 @@ def _gsm_unique_id(module: Module, gsm_number: HbtnCommand) -> str:
     return f"{module.uid}_sms_{gsm_number.nmbr}"
 
 
-def _async_migrate_gsm_unique_ids(hass: HomeAssistant, modules: list[Module]) -> None:
-    """Move SMS targets from the number text to the number index as unique id."""
-    registry = er.async_get(hass)
-    for module in modules:
-        if module.typ != GSM_TYPE:
-            continue
-        for gsm_number in module.gsm_numbers:
-            text = gsm_number.name.replace(" ", "").replace("-", "")
-            old_uid = f"{module.uid}_sms_{text}"
-            new_uid = _gsm_unique_id(module, gsm_number)
-            if old_uid == new_uid or registry.async_get_entity_id(
-                "notify", DOMAIN, new_uid
-            ):
-                continue
-            if entity_id := registry.async_get_entity_id("notify", DOMAIN, old_uid):
-                registry.async_update_entity(entity_id, new_unique_id=new_uid)
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: HabitronConfigEntry,
@@ -55,7 +37,6 @@ async def async_setup_entry(
 ) -> None:
     """Add notification entities for display and GSM modules."""
     coordinator = entry.runtime_data
-    _async_migrate_gsm_unique_ids(hass, coordinator.router.modules)
     new_devices: list[NotifyEntity] = []
     for hbt_module in coordinator.router.modules:
         if hbt_module.typ in DISPLAY_TYPES:

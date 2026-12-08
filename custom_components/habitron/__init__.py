@@ -385,6 +385,14 @@ def _uid_scheme_rule(coordinator: HbtnCoordinator) -> UniqueIdRule:
     }
     for module in coordinator.router.modules:
         by_uid[module.uid] = module
+    # SMS targets were keyed by the number's text before its index.
+    sms_by_index = {
+        f"{module.uid}_sms_{number.name.replace(' ', '').replace('-', '')}": (
+            f"{module.uid}_sms_{number.nmbr}"
+        )
+        for module in coordinator.router.modules
+        for number in module.gsm_numbers
+    }
 
     def _member_key(uid: str, nmbr: int, *, diag: bool) -> str | None:
         device = by_uid.get(uid)
@@ -394,6 +402,12 @@ def _uid_scheme_rule(coordinator: HbtnCoordinator) -> UniqueIdRule:
         return _MEMBER_KEYS.get(members[nmbr].name)
 
     def rule(ent: er.RegistryEntry) -> str | None:
+        new_uid = _rewrite(ent)
+        if ent.domain == "notify":
+            return sms_by_index.get(new_uid or ent.unique_id, new_uid)
+        return new_uid
+
+    def _rewrite(ent: er.RegistryEntry) -> str | None:
         uid = ent.unique_id or ""
         if ent.domain == "notify" and uid.endswith("_msg"):
             # The display notify of v2.10.0, with or without ``Mod_`` prefix.

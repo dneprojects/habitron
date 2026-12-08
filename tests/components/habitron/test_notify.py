@@ -147,21 +147,25 @@ async def test_sms_unique_id_migrated_keeping_entity_id(
 ) -> None:
     """An SMS target keyed by its number text moves to the index, same entity_id."""
     registry = er.async_get(hass)
-    old = registry.async_get_or_create(
-        "notify",
-        DOMAIN,
-        "MOD-GSM_sms_01701234",
-        suggested_object_id="gsm_sms_0170_1234",
-    )
     router = Router(uid="rt_1")
     router.modules = [_gsm_module()]
 
-    await real_setup(router)
+    def _former_version(entry: MockConfigEntry) -> None:
+        registry.async_get_or_create(
+            "notify",
+            DOMAIN,
+            "MOD-GSM_sms_01701234",
+            config_entry=entry,
+            suggested_object_id="gsm_sms_0170_1234",
+        )
+
+    await real_setup(router, prepare=_former_version)
+    old_entity_id = "notify.gsm_sms_0170_1234"
 
     assert (
         registry.async_get_entity_id("notify", DOMAIN, "MOD-GSM_sms_01701234") is None
     )
     assert registry.async_get_entity_id("notify", DOMAIN, "MOD-GSM_sms_1") == (
-        old.entity_id
+        old_entity_id
     )
-    assert hass.states.get(old.entity_id) is not None
+    assert hass.states.get(old_entity_id) is not None

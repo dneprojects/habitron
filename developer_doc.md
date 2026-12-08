@@ -8,6 +8,11 @@ rationale and implementation detail for each release.
 
 Cleanup from the core review learnings.
 
+- The SMS target id move (number text to number index) is part of
+  `_uid_scheme_rule` instead of a routine in the notify platform: it chains onto
+  the older `Mod_..._sms...` rewrite and runs with the other id rules before
+  the platforms. `real_setup` takes `prepare` for registry entries of a former
+  version.
 - Log level selects: `EntityCategory.CONFIG`.
 - ekey user name: the library's `USER_UNKNOWN` and `USER_ERROR` map to `None`;
   a disabled entry keeps the library's `-disabled` suffix. The raw identifier

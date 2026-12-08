@@ -271,7 +271,10 @@ def real_setup(
     """
 
     async def _setup(
-        router: Router, *, is_addon: bool = False
+        router: Router,
+        *,
+        is_addon: bool = False,
+        prepare: Callable[[MockConfigEntry], object] = lambda _entry: None,
     ) -> tuple[MockConfigEntry, AsyncMock]:
         # Whether the hub runs as an add-on is reported by the hub itself, in
         # ``software.type`` ("Smart Hub App" vs "Smart Hub") - not taken from
@@ -292,6 +295,8 @@ def real_setup(
             options=MOCK_CONFIG_OPTIONS,
         )
         entry.add_to_hass(hass)
+        # E.g. registry entries a former version left behind.
+        prepare(entry)
 
         client = AsyncMock(spec=HabitronClient)
         client.host = MOCK_HOST

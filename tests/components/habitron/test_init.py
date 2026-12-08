@@ -701,6 +701,29 @@ async def test_sms_ids_migrate_whatever_the_number_is_called(
     assert ent_reg.async_get(existing.entity_id).unique_id == new
 
 
+@pytest.mark.parametrize(
+    "old",
+    [
+        pytest.param("MOD-1_sms_01701234", id="by text"),
+        pytest.param("Mod_MOD-1_sms01701234", id="first scheme"),
+    ],
+)
+async def test_sms_ids_move_to_the_number_index(hass: HomeAssistant, old: str) -> None:
+    """An SMS target keyed by its number's text moves to the number's index."""
+    model = _model_for_migration()
+    number = MagicMock(nmbr=2)
+    number.name = "0170 1234"
+    model.router.modules[0].gsm_numbers = [number]
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    ent_reg = er.async_get(hass)
+    existing = _register(ent_reg, entry, old, domain="notify")
+
+    _async_migrate_unique_ids(hass, entry, (_uid_scheme_rule(model),))
+
+    assert ent_reg.async_get(existing.entity_id).unique_id == "MOD-1_sms_2"
+
+
 async def test_an_unmapped_old_id_is_reported(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
