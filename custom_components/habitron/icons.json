@@ -73,6 +73,36 @@
     "light": {
       "dimmed_output": {
         "default": "mdi:lightbulb-on-60"
+      },
+      "color_ambient": {
+        "default": "mdi:square-outline"
+      },
+      "color_ambient_named": {
+        "default": "mdi:square-outline"
+      },
+      "color_corner_1": {
+        "default": "mdi:arrow-top-left-bold-box-outline"
+      },
+      "color_corner_1_named": {
+        "default": "mdi:arrow-top-left-bold-box-outline"
+      },
+      "color_corner_2": {
+        "default": "mdi:arrow-top-right-bold-box-outline"
+      },
+      "color_corner_2_named": {
+        "default": "mdi:arrow-top-right-bold-box-outline"
+      },
+      "color_corner_3": {
+        "default": "mdi:arrow-bottom-left-bold-box-outline"
+      },
+      "color_corner_3_named": {
+        "default": "mdi:arrow-bottom-left-bold-box-outline"
+      },
+      "color_corner_4": {
+        "default": "mdi:arrow-bottom-right-bold-box-outline"
+      },
+      "color_corner_4_named": {
+        "default": "mdi:arrow-bottom-right-bold-box-outline"
       }
     },
     "media_player": {
@@ -214,6 +244,15 @@
       },
       "cpu_frequency": {
         "default": "mdi:clock-fast"
+      },
+      "client_battery_health": {
+        "default": "mdi:battery-heart-variant"
+      },
+      "client_cycles": {
+        "default": "mdi:battery-sync"
+      },
+      "client_soh": {
+        "default": "mdi:battery-heart"
       }
     },
     "switch": {
@@ -258,17 +297,35 @@
       },
       "strategy_feed_in_limit": {
         "default": "mdi:strategy"
+      },
+      "led_white": {
+        "default": "mdi:circle-medium",
+        "state": {
+          "on": "mdi:white-balance-sunny"
+        }
+      },
+      "led_white_named": {
+        "default": "mdi:circle-medium",
+        "state": {
+          "on": "mdi:white-balance-sunny"
+        }
+      },
+      "led_red": {
+        "default": "mdi:circle-outline",
+        "state": {
+          "on": "mdi:circle-double"
+        }
+      },
+      "led_red_named": {
+        "default": "mdi:circle-outline",
+        "state": {
+          "on": "mdi:circle-double"
+        }
       }
     },
     "text": {
       "message": {
         "default": "mdi:message"
-      },
-      "ekey_user": {
-        "default": "mdi:fingerprint"
-      },
-      "ekey_finger": {
-        "default": "mdi:fingerprint"
       }
     },
     "select": {

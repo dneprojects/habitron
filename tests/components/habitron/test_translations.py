@@ -54,3 +54,14 @@ def test_translations_have_no_references(lang: str) -> None:
     """Only core's build resolves [%key:...%]; a custom component shows it as is."""
     text = (COMPONENT / "translations" / f"{lang}.json").read_text(encoding="utf-8")
     assert "[%key:" not in text
+
+
+def test_every_icon_has_a_translation_key() -> None:
+    """icons.json is keyed by translation key; an unknown key gives no icon."""
+    icons = json.loads((COMPONENT / "icons.json").read_text(encoding="utf-8"))
+    strings = json.loads((COMPONENT / "strings.json").read_text(encoding="utf-8"))
+    unknown = {
+        platform: set(keys) - set(strings["entity"].get(platform, {}))
+        for platform, keys in icons["entity"].items()
+    }
+    assert {platform: keys for platform, keys in unknown.items() if keys} == {}

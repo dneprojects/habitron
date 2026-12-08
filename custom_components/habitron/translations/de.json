@@ -174,6 +174,30 @@
       },
       "color_corner_named": {
         "name": "Farbe Ecke {nmbr}: {name}"
+      },
+      "color_corner_1": {
+        "name": "Farbe Ecke 1"
+      },
+      "color_corner_1_named": {
+        "name": "Farbe Ecke 1: {name}"
+      },
+      "color_corner_2": {
+        "name": "Farbe Ecke 2"
+      },
+      "color_corner_2_named": {
+        "name": "Farbe Ecke 2: {name}"
+      },
+      "color_corner_3": {
+        "name": "Farbe Ecke 3"
+      },
+      "color_corner_3_named": {
+        "name": "Farbe Ecke 3: {name}"
+      },
+      "color_corner_4": {
+        "name": "Farbe Ecke 4"
+      },
+      "color_corner_4_named": {
+        "name": "Farbe Ecke 4: {name}"
       }
     },
     "assist_satellite": {
@@ -439,6 +463,27 @@
       },
       "cpu_temperature": {
         "name": "CPU-Temperatur"
+      },
+      "client_battery_level": {
+        "name": "Akkustand"
+      },
+      "client_battery_health": {
+        "name": "Akkuzustand"
+      },
+      "client_temperature": {
+        "name": "Gerätetemperatur"
+      },
+      "client_voltage": {
+        "name": "Akkuspannung"
+      },
+      "client_current": {
+        "name": "Akkustrom"
+      },
+      "client_cycles": {
+        "name": "Akku-Ladezyklen"
+      },
+      "client_soh": {
+        "name": "Akku-SoH"
       }
     },
     "switch": {

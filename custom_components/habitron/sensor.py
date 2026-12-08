@@ -93,70 +93,15 @@ async def async_setup_entry(
             coordinator, smhub_diag, HUB_DIAGS.get(smhub_diag.name, ()), HbtnHostSensor
         )
 
-    # Sensors reported by the Smart Controller Touch app.
-    client_sensor_definitions = [
-        (
-            "battery_level",
-            "Battery Level",
-            SensorDeviceClass.BATTERY,
-            PERCENTAGE,
-            None,
-            0,
-        ),
-        (
-            "battery_health",
-            "Battery Health",
-            None,
-            None,
-            "mdi:battery-heart-variant",
-            None,
-        ),
-        (
-            "temperature",
-            "Device Temp",
-            SensorDeviceClass.TEMPERATURE,
-            UnitOfTemperature.CELSIUS,
-            None,
-            1,
-        ),
-        (
-            "voltage",
-            "Battery Voltage",
-            SensorDeviceClass.VOLTAGE,
-            UnitOfElectricPotential.VOLT,
-            None,
-            2,
-        ),
-        (
-            "current",
-            "Battery Current",
-            SensorDeviceClass.CURRENT,
-            UnitOfElectricCurrent.MILLIAMPERE,
-            None,
-            0,
-        ),
-        ("cycles", "Battery Cycles", None, None, "mdi:battery-sync", 0),
-        (
-            "soh",
-            "Battery SoH",
-            SensorDeviceClass.BATTERY,
-            PERCENTAGE,
-            "mdi:battery-heart",
-            0,
-        ),
-    ]
-
     for hbt_module in hbtn_rt.modules:
         if (
             isinstance(hbt_module, SmartController)
             and hbt_module.mod_type == "Smart Controller Touch"
         ):
-            for key, name, dev_class, unit, icon, decimals in client_sensor_definitions:
-                new_devices.append(
-                    HabitronClientSensor(
-                        hbt_module, key, name, dev_class, unit, icon, decimals
-                    )
-                )
+            new_devices.extend(
+                HabitronClientSensor(hbt_module, description)
+                for description in CLIENT_SENSOR_DESCRIPTIONS
+            )
 
         for ain in hbt_module.analogins:
             if ain.type != 3:
@@ -573,44 +518,85 @@ def _module_sensor_descriptions(
     return ()
 
 
+# Reported by the Smart Controller Touch app; keys as in its reports.
+CLIENT_SENSOR_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
+    SensorEntityDescription(
+        key="battery_level",
+        translation_key="client_battery_level",
+        device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
+        key="battery_health",
+        translation_key="client_battery_health",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
+        key="temperature",
+        translation_key="client_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
+        key="voltage",
+        translation_key="client_voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
+        key="current",
+        translation_key="client_current",
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.MILLIAMPERE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
+        key="cycles",
+        translation_key="client_cycles",
+        suggested_display_precision=0,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+    SensorEntityDescription(
+        key="soh",
+        translation_key="client_soh",
+        device_class=SensorDeviceClass.BATTERY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        entity_registry_enabled_default=False,
+    ),
+)
+
+
 class HabitronClientSensor(SensorEntity):
-    """Representation of a sensor reported by the Habitron App Client."""
+    """A reading the panel app reports about itself."""
 
     _attr_should_poll = False
     _attr_has_entity_name = True
 
-    def __init__(
-        self,
-        module: Any,
-        json_key: str,
-        name: str,
-        device_class: SensorDeviceClass | None,
-        unit_of_measurement: str | None,
-        icon: str | None,
-        decimals: int | None = None,
-    ) -> None:
+    def __init__(self, module: Any, description: SensorEntityDescription) -> None:
         """Initialize the client sensor."""
+        self.entity_description = description
         self._module = module
-        self._json_key = json_key
-        self._attr_name = name
-        self._attr_device_class = device_class
-        self._attr_native_unit_of_measurement = unit_of_measurement
-        self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        self._attr_entity_registry_enabled_default = False
-        if icon:
-            self._attr_icon = icon
-        if decimals is not None:
-            self._attr_suggested_display_precision = decimals
-        if device_class in [
-            SensorDeviceClass.BATTERY,
-            SensorDeviceClass.TEMPERATURE,
-            SensorDeviceClass.VOLTAGE,
-            SensorDeviceClass.CURRENT,
-        ]:
-            self._attr_state_class = SensorStateClass.MEASUREMENT
-
-        self._attr_unique_id = f"{self._module.uid}_client_{json_key}"
-
+        self._attr_unique_id = f"{module.uid}_client_{description.key}"
         self._target_stream_name = getattr(module, "stream_name", None)
 
     @property
@@ -631,6 +617,6 @@ class HabitronClientSensor(SensorEntity):
     @callback
     def _handle_device_report(self, payload: dict[str, Any]) -> None:
         """Take this sensor's value from a panel report."""
-        if self._json_key in payload:
-            self._attr_native_value = payload[self._json_key]
+        if (key := self.entity_description.key) in payload:
+            self._attr_native_value = payload[key]
             self.async_write_ha_state()

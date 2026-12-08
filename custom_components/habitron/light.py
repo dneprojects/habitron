@@ -157,13 +157,8 @@ class DimmedOutput(SwitchedLight):
         )
 
 
-_CORNER_ICONS = {
-    0: "mdi:square-outline",
-    1: "mdi:arrow-top-left-bold-box-outline",
-    2: "mdi:arrow-top-right-bold-box-outline",
-    3: "mdi:arrow-bottom-left-bold-box-outline",
-    4: "mdi:arrow-bottom-right-bold-box-outline",
-}
+# Corners with a key of their own, so icons.json can give each its arrow.
+_CORNERS = range(1, 5)
 
 
 class HbtnColorLight(CoordinatorEntity[HbtnCoordinator], LightEntity):
@@ -182,8 +177,11 @@ class HbtnColorLight(CoordinatorEntity[HbtnCoordinator], LightEntity):
         self._led = led
         self._module = module
         self._nmbr: int = led.nmbr
-        key = "color_ambient" if led.nmbr == 0 else "color_corner"
-        placeholders = {} if led.nmbr == 0 else {"nmbr": str(led.nmbr)}
+        key = "color_corner"
+        placeholders = {"nmbr": str(led.nmbr)}
+        if led.nmbr == 0 or led.nmbr in _CORNERS:
+            key = "color_ambient" if led.nmbr == 0 else f"color_corner_{led.nmbr}"
+            placeholders = {}
         if led.name.strip():
             key = f"{key}_named"
             placeholders["name"] = led.name
@@ -195,8 +193,6 @@ class HbtnColorLight(CoordinatorEntity[HbtnCoordinator], LightEntity):
         self._attr_device_info = hbtn_device_info(module.uid)
         if led.type < 0:
             self._attr_entity_registry_enabled_default = False
-        if led.nmbr in _CORNER_ICONS:
-            self._attr_icon = _CORNER_ICONS[led.nmbr]
         self._sync_color()
 
     async def async_added_to_hass(self) -> None:

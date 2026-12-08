@@ -138,6 +138,9 @@ async def test_color_light_state_and_names(
     assert ambient.attributes[ATTR_FRIENDLY_NAME] == "Touch Color Ambient"
     corner = hass.states.get(entity_id_of(hass, LIGHT_DOMAIN, CORNER_UID))
     assert corner.attributes[ATTR_FRIENDLY_NAME] == "Touch Color Corner 1: Door"
+    # Each corner has its own key, so icons.json gives it its own arrow.
+    entry = er.async_get(hass).async_get(corner.entity_id)
+    assert entry.translation_key == "color_corner_1_named"
 
 
 async def test_color_light_plain_turn_on_uses_bus_colour(

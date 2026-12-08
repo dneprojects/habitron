@@ -1,8 +1,6 @@
 """Tests for the Habitron sensor platform."""
 
 from collections.abc import Awaitable, Callable
-import json
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
@@ -26,6 +24,7 @@ from custom_components.habitron.coordinator import HbtnCoordinator
 from custom_components.habitron.sensor import (
     AIRQUALITY_DESCRIPTION,
     ANALOG_DESCRIPTION,
+    CLIENT_SENSOR_DESCRIPTIONS,
     CPU_FREQUENCY_DESCRIPTION,
     CPU_LOAD_DESCRIPTION,
     CPU_TEMPERATURE_DESCRIPTION,
@@ -55,7 +54,11 @@ from custom_components.habitron.sensor import (
     _module_sensor_descriptions,
     async_setup_entry,
 )
-from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntityDescription,
+    SensorStateClass,
+)
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
@@ -624,59 +627,29 @@ async def test_bus_power_temperature_is_not_subscribed() -> None:
     diag.add_listener.assert_not_called()
 
 
-def test_habitron_client_sensor_init_battery_keys() -> None:
-    """HabitronClientSensor wires battery-class kwargs into MEASUREMENT state."""
+def _client_description(key: str) -> SensorEntityDescription:
+    return next(d for d in CLIENT_SENSOR_DESCRIPTIONS if d.key == key)
+
+
+@pytest.mark.parametrize(
+    ("key", "state_class"),
+    [
+        pytest.param("battery_level", SensorStateClass.MEASUREMENT, id="measurement"),
+        pytest.param("battery_health", None, id="text"),
+    ],
+)
+def test_habitron_client_sensor_from_description(
+    key: str, state_class: SensorStateClass | None
+) -> None:
+    """A client sensor takes its id, name and state class from its description."""
     mod = MagicMock()
     mod.uid = "MOD-T"
     mod.stream_name = "touch_1"
-    entity = HabitronClientSensor(
-        mod,
-        "battery_level",
-        "Battery Level",
-        SensorDeviceClass.BATTERY,
-        "%",
-        None,
-        0,
-    )
-    assert entity.unique_id == "MOD-T_client_battery_level"
-    assert entity._attr_state_class is SensorStateClass.MEASUREMENT
-    assert entity._target_stream_name == "touch_1"
-
-
-def test_habitron_client_sensor_init_text_metric_keeps_no_unit() -> None:
-    """Text-only kwargs (no device class, no unit) skip the MEASUREMENT class."""
-    mod = MagicMock()
-    mod.uid = "MOD-T"
-    mod.stream_name = None
-    entity = HabitronClientSensor(
-        mod,
-        "battery_health",
-        "Battery Health",
-        None,
-        None,
-        "mdi:battery-heart-variant",
-        None,
-    )
-    assert entity._attr_icon == "mdi:battery-heart-variant"
-    assert (
-        getattr(entity, "_attr_state_class", None) is not SensorStateClass.MEASUREMENT
-    )
-
-
-def test_habitron_client_sensor_device_info() -> None:
-    """HabitronClientSensor exposes its module uid as device identifier."""
-    mod = MagicMock()
-    mod.uid = "MOD-T"
-    mod.stream_name = "touch_1"
-    entity = HabitronClientSensor(
-        mod,
-        "voltage",
-        "Battery Voltage",
-        SensorDeviceClass.VOLTAGE,
-        "V",
-        None,
-        2,
-    )
+    entity = HabitronClientSensor(mod, _client_description(key))
+    assert entity.unique_id == f"MOD-T_client_{key}"
+    assert entity.translation_key == f"client_{key}"
+    assert entity.state_class == state_class
+    assert entity.entity_registry_enabled_default is False
     assert ("habitron", "MOD-T") in entity.device_info.identifiers
 
 
@@ -698,9 +671,7 @@ async def test_habitron_client_sensor_takes_its_panels_report(
     mod = MagicMock()
     mod.uid = "MOD-T"
     mod.stream_name = "touch_1"
-    entity = HabitronClientSensor(
-        mod, "voltage", "V", SensorDeviceClass.VOLTAGE, "V", None, 2
-    )
+    entity = HabitronClientSensor(mod, _client_description("voltage"))
     entity.hass = hass
     entity.async_write_ha_state = MagicMock()
     await entity.async_added_to_hass()
@@ -1166,14 +1137,6 @@ def test_no_description_carries_a_static_icon() -> None:
     for name, value in vars(sensor_module).items():
         if isinstance(value, HbtnSensorEntityDescription):
             assert value.icon is None, f"{name} carries a static icon"
-
-
-def test_every_icon_translation_key_is_used() -> None:
-    """Each icons.json sensor key belongs to a sensor that asks for it."""
-    component = Path(sensor_module.__file__).parent
-    icons = json.loads((component / "icons.json").read_text(encoding="utf-8"))
-    strings = json.loads((component / "strings.json").read_text(encoding="utf-8"))
-    assert set(icons["entity"]["sensor"]) <= set(strings["entity"]["sensor"])
 
 
 _ANALOG_UNIQUE_ID = "MOD-1_analog_in_0"

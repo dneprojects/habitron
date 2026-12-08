@@ -4,6 +4,7 @@ User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
 ## v3.4.10b5
+- Beta. Changed: the panel's battery and temperature sensors have translated names, e.g. "Akkustand" instead of "Battery Level".
 - Beta. Changed: the hub's log level selects are listed under configuration.
 - Beta. Changed: the ekey user sensor shows Home Assistant's own "unknown" for a person who is not enrolled or a reader error, instead of the English words.
 - Beta. Changed: newly added devices without a bus area, and the hub, are no longer put into an English "House" area.

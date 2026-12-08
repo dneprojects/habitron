@@ -150,17 +150,6 @@ class SwitchedLed(HabitronEntity, SwitchEntity):
         """Return whether the LED is on."""
         return self._led.is_on
 
-    @property
-    def icon(self) -> str:
-        """Icon of the LED, based on number and state."""
-        if (self._nmbr > 0) & self.is_on:
-            return "mdi:circle-double"
-        if (self._nmbr > 0) & (not self.is_on):
-            return "mdi:circle-outline"
-        if self.is_on:
-            return "mdi:white-balance-sunny"
-        return "mdi:circle-medium"
-
     @habitron_command
     async def async_turn_on(self, /, **kwargs: Any) -> None:
         """Turn the LED on."""

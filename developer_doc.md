@@ -8,6 +8,13 @@ rationale and implementation detail for each release.
 
 Cleanup from the core review learnings.
 
+- No icons in code any more. Colour LED corners 1-4 have keys of their own
+  (`color_corner_<n>`, `_named`) so `icons.json` gives each its arrow; other
+  numbers keep `color_corner`. The LED switch icons are state icons of
+  `led_white`/`led_red`. The dead `text.ekey_user`/`ekey_finger` icons are gone;
+  a test checks every `icons.json` key against `strings.json`.
+- Panel client sensors are `CLIENT_SENSOR_DESCRIPTIONS` with translation keys
+  `client_<key>`; unique ids unchanged.
 - The SMS target id move (number text to number index) is part of
   `_uid_scheme_rule` instead of a routine in the notify platform: it chains onto
   the older `Mod_..._sms...` rewrite and runs with the other id rules before

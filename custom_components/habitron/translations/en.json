@@ -174,6 +174,30 @@
       },
       "color_corner_named": {
         "name": "Color Corner {nmbr}: {name}"
+      },
+      "color_corner_1": {
+        "name": "Color Corner 1"
+      },
+      "color_corner_1_named": {
+        "name": "Color Corner 1: {name}"
+      },
+      "color_corner_2": {
+        "name": "Color Corner 2"
+      },
+      "color_corner_2_named": {
+        "name": "Color Corner 2: {name}"
+      },
+      "color_corner_3": {
+        "name": "Color Corner 3"
+      },
+      "color_corner_3_named": {
+        "name": "Color Corner 3: {name}"
+      },
+      "color_corner_4": {
+        "name": "Color Corner 4"
+      },
+      "color_corner_4_named": {
+        "name": "Color Corner 4: {name}"
       }
     },
     "assist_satellite": {
@@ -439,6 +463,27 @@
       },
       "cpu_temperature": {
         "name": "CPU temperature"
+      },
+      "client_battery_level": {
+        "name": "Battery level"
+      },
+      "client_battery_health": {
+        "name": "Battery health"
+      },
+      "client_temperature": {
+        "name": "Device temperature"
+      },
+      "client_voltage": {
+        "name": "Battery voltage"
+      },
+      "client_current": {
+        "name": "Battery current"
+      },
+      "client_cycles": {
+        "name": "Battery cycles"
+      },
+      "client_soh": {
+        "name": "Battery state of health"
       }
     },
     "switch": {
