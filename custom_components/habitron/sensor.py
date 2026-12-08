@@ -6,6 +6,8 @@ from typing import Any, cast
 
 from habitron_client import (
     FINGER_KEYS,
+    USER_ERROR,
+    USER_UNKNOWN,
     BusMember,
     Logic,
     Module,
@@ -303,6 +305,12 @@ def _sensor_value(module: Any, idx: int) -> Any:
     return module.sensors[idx].value
 
 
+def _ekey_user_name(module: Any, idx: int) -> str | None:
+    name = decode_user(int(module.sensors[idx].value or 0), module.ids)
+    # The library's English words; HA shows its own translated "unknown".
+    return None if name in (USER_UNKNOWN, USER_ERROR) else name
+
+
 def _host_sensor_value(hub: Any, idx: int) -> Any:
     # Readings default to a plausible 0 until the first host poll succeeded.
     return hub.sensors[idx].value if hub.host_diags_valid else None
@@ -424,9 +432,7 @@ EKEY_USER_NAME_DESCRIPTION = HbtnSensorEntityDescription(
     key="ekey_user_name",
     translation_key="ekey_user_name",
     translated_name=True,
-    value_fn=lambda module, idx: decode_user(
-        int(module.sensors[idx].value or 0), module.ids
-    ),
+    value_fn=lambda module, idx: _ekey_user_name(module, idx),
     subscribe_fn=lambda module, member: module.sensors[member.nmbr],
 )
 EKEY_FINGER_NAME_DESCRIPTION = HbtnSensorEntityDescription(

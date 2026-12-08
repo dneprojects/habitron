@@ -330,8 +330,8 @@ async def test_reload_keeps_user_area_when_router_area_list_is_lost(
 
     Regression test: the bus area used to be re-applied with
     ``async_update_device`` on every setup. When the router lost its area list,
-    ``_area_name`` fell back to "House" for every module, so a reload moved all
-    devices into a fresh "House" area and discarded the user's assignment.
+    ``_area_name`` fell back to one area for every module, so a reload moved all
+    devices into it and discarded the user's assignment.
     """
     router = Router(uid="rt_1")
     router.areas = [Area(nmbr=1, name="Living Room")]
@@ -350,14 +350,13 @@ async def test_reload_keeps_user_area_when_router_area_list_is_lost(
     kitchen = area_reg.async_get_or_create("Kitchen")
     dev_reg.async_update_device(device.id, area_id=kitchen.id)
 
-    # The router comes back without its area list -- every module now resolves
-    # to the "House" fallback.
+    # The router comes back without its area list.
     router.areas = []
     await entry.runtime_data._register_bus_devices()
     await hass.async_block_till_done()
 
     # The moved module keeps the user's area, the untouched one keeps the area
-    # it was created in -- neither is dragged into the "House" fallback.
+    # it was created in.
     device = dev_reg.async_get_device_by_identifier((DOMAIN, "MOD-1"), entry.entry_id)
     assert device is not None
     assert device.area_id == kitchen.id
@@ -366,6 +365,23 @@ async def test_reload_keeps_user_area_when_router_area_list_is_lost(
     assert other is not None
     assert other.area_id is not None
     assert area_reg.async_get_area(other.area_id).name == "Living Room"
+
+
+async def test_no_area_is_invented_without_a_bus_area(
+    hass: HomeAssistant,
+    real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
+) -> None:
+    """The hub and a module outside the bus areas get no made-up area."""
+    router = Router(uid="rt_1")
+    router.modules = [Module(uid="MOD-1", addr=5, typ=b"", name="Mod 1", area=3)]
+    entry, _client = await real_setup(router)
+
+    dev_reg = dr.async_get(hass)
+    for uid in ("MOD-1", entry.runtime_data.uid):
+        device = dev_reg.async_get_device_by_identifier((DOMAIN, uid), entry.entry_id)
+        assert device is not None
+        assert device.area_id is None
+    assert list(ar.async_get(hass).async_list_areas()) == []
 
 
 async def test_setup_links_modules_via_router_to_hub(

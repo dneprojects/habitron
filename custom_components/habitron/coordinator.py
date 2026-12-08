@@ -129,12 +129,12 @@ def _is_ipv4(value: str) -> bool:
     return True
 
 
-def _area_name(router: Router, area_no: int) -> str:
-    """Return the bus area name for ``area_no`` (or ``House``)."""
+def _area_name(router: Router, area_no: int) -> str | None:
+    """Return the bus area name for ``area_no``, if the bus defines it."""
     for area in router.areas:
         if area.nmbr == area_no:
             return area.name
-    return "House"
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,7 +336,6 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             ),
             identifiers={(DOMAIN, self.uid)},
             manufacturer=MANUFACTURER,
-            suggested_area="House",
             name=self.smhub_name,
             model=self.smhub_type,
             sw_version=self.smhub_version,

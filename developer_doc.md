@@ -8,6 +8,13 @@ rationale and implementation detail for each release.
 
 Cleanup from the core review learnings.
 
+- Log level selects: `EntityCategory.CONFIG`.
+- ekey user name: the library's `USER_UNKNOWN` and `USER_ERROR` map to `None`;
+  a disabled entry keeps the library's `-disabled` suffix. The raw identifier
+  sensor still shows 255 for a reader error.
+- `_area_name` returns `None` without a matching bus area, and the hub gets no
+  `suggested_area`. HA also builds new entity ids from the area name, so the
+  fallback gave English `house_` prefixes. Existing devices keep their area.
 - Websocket handlers that await nothing are `@callback` functions instead of
   `@websocket_api.async_response` coroutines, so they run without a task.
 - Satellite without private base-class API: the listening signal follows the

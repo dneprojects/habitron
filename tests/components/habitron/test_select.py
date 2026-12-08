@@ -249,7 +249,7 @@ async def test_stored_message_select_restore(
     hass: HomeAssistant, real_setup: RealSetup, stored: str, restored: str
 ) -> None:
     """A restored choice is kept only while the module still offers it."""
-    mock_restore_cache(hass, [State("select.house_touch_messages_list", stored)])
+    mock_restore_cache(hass, [State("select.touch_messages_list", stored)])
     module = touch_controller()
     module.messages = [
         HbtnCommand(name="Alarm", nmbr=3),
@@ -257,4 +257,4 @@ async def test_stored_message_select_restore(
     ]
     await real_setup(router_with(module))
 
-    assert hass.states.get("select.house_touch_messages_list").state == restored
+    assert hass.states.get("select.touch_messages_list").state == restored

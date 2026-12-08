@@ -252,6 +252,7 @@ class HbtnSelectLoggingLevel(CoordinatorEntity[HbtnCoordinator], SelectEntity):
 
     _attr_has_entity_name = True
     _attr_translation_key = "habitron_loglevel"
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_options = [level.name for level in LoggingLevels]
 
     def __init__(self, coordinator: HbtnCoordinator, level: Sensor, idx: int) -> None:

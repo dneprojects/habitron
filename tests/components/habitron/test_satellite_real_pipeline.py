@@ -398,7 +398,7 @@ def _ask(hass: HomeAssistant) -> asyncio.Task:
             "assist_satellite",
             "ask_question",
             {
-                "entity_id": "assist_satellite.house_touch_voice",
+                "entity_id": "assist_satellite.touch_voice",
                 "question_media_id": "http://example.com/question.mp3",
                 "preannounce": False,
                 "answers": [
@@ -433,7 +433,7 @@ async def test_ask_question_gets_the_reply(
 
     assert response["id"] == "yes"
     assert response["sentence"] == "klar"
-    assert hass.states.get("assist_satellite.house_touch_voice").state == "idle"
+    assert hass.states.get("assist_satellite.touch_voice").state == "idle"
 
 
 @pytest.mark.usefixtures("voice_app")
@@ -447,4 +447,4 @@ async def test_ask_question_without_understood_reply_returns(
 
     with pytest.raises(HomeAssistantError):
         await asyncio.wait_for(call, 10)
-    assert hass.states.get("assist_satellite.house_touch_voice").state == "idle"
+    assert hass.states.get("assist_satellite.touch_voice").state == "idle"

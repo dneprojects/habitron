@@ -197,11 +197,11 @@ async def test_microphone_switch_restores_its_state(
     hass: HomeAssistant, real_setup: RealSetup
 ) -> None:
     """The last mic mode survives a restart of Home Assistant."""
-    mock_restore_cache(hass, [State("switch.house_touch_microphone_mode", STATE_ON)])
+    mock_restore_cache(hass, [State("switch.touch_microphone_mode", STATE_ON)])
     await real_setup(router_with(touch_controller()))
 
     entity_id = entity_id_of(hass, SWITCH_DOMAIN, MIC_UID)
-    assert entity_id == "switch.house_touch_microphone_mode"
+    assert entity_id == "switch.touch_microphone_mode"
     assert hass.states.get(entity_id).state == STATE_ON
 
 

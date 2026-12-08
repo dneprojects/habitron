@@ -4,6 +4,9 @@ User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
 ## v3.4.10b5
+- Beta. Changed: the hub's log level selects are listed under configuration.
+- Beta. Changed: the ekey user sensor shows Home Assistant's own "unknown" for a person who is not enrolled or a reader error, instead of the English words.
+- Beta. Changed: newly added devices without a bus area, and the hub, are no longer put into an English "House" area.
 - Beta. Changed: the voice satellite uses only public Home Assistant interfaces, so Home Assistant updates are less likely to break it.
 - Beta. Fixed: changing a setpoint on the climate entity or its setpoint number updates the other one at once.
 - Beta. Fixed: a camera snapshot or stream start ends at once when the panel disconnects or the integration reloads, instead of waiting for its timeout.

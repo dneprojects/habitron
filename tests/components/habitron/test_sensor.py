@@ -901,15 +901,14 @@ def _ekey_module() -> MagicMock:
         pytest.param(0, None, id="nobody presented a finger"),
         pytest.param(1, "Anna", id="enrolled"),
         pytest.param(-1, "Anna-disabled", id="enrolled but disabled"),
-        pytest.param(9, "Unknown", id="not enrolled"),
-        pytest.param(255, "Error", id="reader error"),
+        pytest.param(9, None, id="not enrolled"),
+        pytest.param(255, None, id="reader error"),
     ],
 )
 def test_ekey_user_name_states(raw: int, expected: str | None) -> None:
-    """The user sensor shows what the library resolves, unknown included.
+    """The user sensor shows the enrolled name; anything else is HA's unknown.
 
-    Raw 0 used to publish the literal text "None" as the state, which reads
-    like a name and cannot be translated.
+    The library's English "Unknown" and "Error" cannot be translated as states.
     """
     module = _ekey_module()
     module.sensors[0].value = raw
