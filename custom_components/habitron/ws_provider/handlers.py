@@ -133,8 +133,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             probatio.Required("disabled"): bool,
         }
     )
-    @websocket_api.async_response
-    async def handle_voice_pipeline_status(
+    @callback
+    def handle_voice_pipeline_status(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Switch voice recognition of the panel on or off."""
@@ -175,8 +175,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             ): dict,  # audio format from the panel, unused (always 16 kHz mono)
         }
     )
-    @websocket_api.async_response
-    async def handle_voice_pipeline_start(
+    @callback
+    def handle_voice_pipeline_start(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Handle request from client to start the voice pipeline."""
@@ -226,8 +226,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             probatio.Required("payload"): str,  # base64 encoded string
         }
     )
-    @websocket_api.async_response
-    async def handle_voice_audio_chunk(
+    @callback
+    def handle_voice_audio_chunk(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Handle incoming audio chunks from the client."""
@@ -254,8 +254,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
     @websocket_api.websocket_command(
         {probatio.Required("type"): "habitron/voice_pipeline_abort"}
     )
-    @websocket_api.async_response
-    async def handle_voice_pipeline_abort(
+    @callback
+    def handle_voice_pipeline_abort(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Handle explicit abort from client on timeout."""
@@ -276,8 +276,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
     @websocket_api.websocket_command(
         {probatio.Required("type"): "habitron/voice_pipeline_end"}
     )
-    @websocket_api.async_response
-    async def handle_voice_pipeline_end(
+    @callback
+    def handle_voice_pipeline_end(
         _: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Handle signal from client that audio streaming is finished."""
@@ -307,8 +307,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
     @websocket_api.websocket_command(
         {probatio.Required("type"): "habitron/tts_playback_finished"}
     )
-    @websocket_api.async_response
-    async def handle_tts_playback_finished(
+    @callback
+    def handle_tts_playback_finished(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Handle signal from client that TTS playback has finished."""
@@ -433,8 +433,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             probatio.Required("stream_name"): probatio.Any(str, None),
         }
     )
-    @websocket_api.async_response
-    async def handle_webrtc_answer(
+    @callback
+    def handle_webrtc_answer(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Handle the WebRTC answer SDP from the client."""
@@ -468,8 +468,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             ),
         }
     )
-    @websocket_api.async_response
-    async def handle_webrtc_candidate(
+    @callback
+    def handle_webrtc_candidate(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Handle an ICE candidate received from the client."""
@@ -504,8 +504,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             probatio.Optional("error"): str,  # Error message if snapshot failed
         }
     )
-    @websocket_api.async_response
-    async def handle_snapshot_result(
+    @callback
+    def handle_snapshot_result(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Handle the snapshot result (image data or error) from the client."""
@@ -612,8 +612,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             probatio.Optional("attributes"): dict,  # e.g., {"volume_level": 0.5}
         }
     )
-    @websocket_api.async_response
-    async def handle_update_media_state(
+    @callback
+    def handle_update_media_state(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Handle media player state updates pushed from the client."""
@@ -692,8 +692,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             probatio.Required("payload"): dict,
         }
     )
-    @websocket_api.async_response
-    async def handle_report_state(
+    @callback
+    def handle_report_state(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Handle device state reports (battery, temp, etc.) from client."""
@@ -726,8 +726,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             )
         )
     )
-    @websocket_api.async_response
-    async def handle_wake_words(
+    @callback
+    def handle_wake_words(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
         """Store the wake words the panel reports."""

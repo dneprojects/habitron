@@ -40,10 +40,10 @@ def _registered_handlers(provider: HabitronWebRTCProvider) -> dict[str, object]:
     register_handlers(provider.hass)
     out: dict[str, object] = {}
     for ws_type, (wrapped, _schema) in provider.hass.data["websocket_api"].items():
-        # The decorator chain stores the original async function as ``__wrapped__``.
+        # An async handler keeps the original function as ``__wrapped__``.
         # Strip the "habitron/" prefix for readability in tests.
         if ws_type.startswith("habitron/"):
-            out[ws_type[len("habitron/") :]] = wrapped.__wrapped__
+            out[ws_type[len("habitron/") :]] = getattr(wrapped, "__wrapped__", wrapped)
     return out
 
 
@@ -271,7 +271,7 @@ async def test_register_stream_goes_to_the_hub_owning_the_module() -> None:
     assert own.active_ws_connections == {"touch_1": conn}
     assert other.active_ws_connections == {}
 
-    await handlers["update_media_state"](
+    handlers["update_media_state"](
         own.hass,
         conn,
         {"id": 2, "type": "habitron/update_media_state", "state": "playing"},
@@ -375,7 +375,7 @@ async def test_voice_pipeline_status_sends_error_for_unknown_stream() -> None:
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
-    await handlers["voice_pipeline_status"](
+    handlers["voice_pipeline_status"](
         provider.hass,
         conn,
         {"id": 1, "type": "habitron/voice_pipeline_status", "disabled": True},
@@ -390,7 +390,7 @@ async def test_voice_pipeline_status_acks_when_already_running() -> None:
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
     provider.voice_pipelines["touch_1"] = {"task": MagicMock()}
-    await handlers["voice_pipeline_status"](
+    handlers["voice_pipeline_status"](
         provider.hass,
         conn,
         {"id": 5, "type": "habitron/voice_pipeline_status", "disabled": True},
@@ -407,7 +407,7 @@ async def test_voice_pipeline_status_updates_satellite() -> None:
     sat = MagicMock()
     sat.set_idle = MagicMock()
     provider.assist_satellites["touch_1"] = sat
-    await handlers["voice_pipeline_status"](
+    handlers["voice_pipeline_status"](
         provider.hass,
         conn,
         {"id": 5, "type": "habitron/voice_pipeline_status", "disabled": True},
@@ -422,7 +422,7 @@ async def test_voice_pipeline_status_logs_when_no_satellite() -> None:
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
-    await handlers["voice_pipeline_status"](
+    handlers["voice_pipeline_status"](
         provider.hass,
         conn,
         {"id": 5, "type": "habitron/voice_pipeline_status", "disabled": False},
@@ -460,7 +460,7 @@ async def test_voice_pipeline_start_seeds_voice_pipelines_entry() -> None:
         side_effect=_swallow_coroutine
     )
 
-    await handlers["voice_pipeline_start"](
+    handlers["voice_pipeline_start"](
         provider.hass,
         conn,
         {"id": 10, "type": "habitron/voice_pipeline_start", "payload": {}},
@@ -477,7 +477,7 @@ async def test_voice_pipeline_start_acks_when_already_running() -> None:
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
     provider.voice_pipelines["touch_1"] = {"task": MagicMock()}
-    await handlers["voice_pipeline_start"](
+    handlers["voice_pipeline_start"](
         provider.hass,
         conn,
         {"id": 7, "type": "habitron/voice_pipeline_start", "payload": {}},
@@ -502,7 +502,7 @@ async def test_voice_pipeline_start_falls_back_without_satellite() -> None:
     provider.hass.async_create_background_task = MagicMock(
         side_effect=_swallow_coroutine
     )
-    await handlers["voice_pipeline_start"](
+    handlers["voice_pipeline_start"](
         provider.hass,
         conn,
         {"id": 11, "type": "habitron/voice_pipeline_start", "payload": {}},
@@ -531,7 +531,7 @@ async def test_voice_pipeline_start_with_satellite_no_registry_entry() -> None:
     provider.hass.async_create_background_task = MagicMock(
         side_effect=_swallow_coroutine
     )
-    await handlers["voice_pipeline_start"](
+    handlers["voice_pipeline_start"](
         provider.hass,
         conn,
         {"id": 12, "type": "habitron/voice_pipeline_start", "payload": {}},
@@ -564,7 +564,7 @@ async def test_voice_pipeline_start_with_non_string_pipeline_option() -> None:
     provider.hass.async_create_background_task = MagicMock(
         side_effect=_swallow_coroutine
     )
-    await handlers["voice_pipeline_start"](
+    handlers["voice_pipeline_start"](
         provider.hass,
         conn,
         {"id": 13, "type": "habitron/voice_pipeline_start", "payload": {}},
@@ -581,7 +581,7 @@ async def test_voice_audio_chunk_returns_when_no_pipeline() -> None:
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
-    await handlers["voice_audio_chunk"](
+    handlers["voice_audio_chunk"](
         provider.hass,
         conn,
         {
@@ -600,7 +600,7 @@ async def test_voice_audio_chunk_puts_to_queue() -> None:
     provider.active_ws_connections["touch_1"] = conn
     queue: asyncio.Queue[bytes | None] = asyncio.Queue()
     provider.voice_pipelines["touch_1"] = {"queue": queue}
-    await handlers["voice_audio_chunk"](
+    handlers["voice_audio_chunk"](
         provider.hass,
         conn,
         {
@@ -624,7 +624,7 @@ async def test_voice_audio_chunk_logs_on_decode_error() -> None:
         "custom_components.habitron.ws_provider.handlers.base64.b64decode",
         side_effect=TypeError("bad"),
     ):
-        await handlers["voice_audio_chunk"](
+        handlers["voice_audio_chunk"](
             provider.hass,
             conn,
             {"id": 1, "type": "habitron/voice_audio_chunk", "payload": "x"},
@@ -648,8 +648,8 @@ async def test_voice_audio_chunk_handles_queue_full(
         "payload": base64.b64encode(b"chunk").decode("ascii"),
     }
 
-    await handlers["voice_audio_chunk"](provider.hass, conn, chunk)
-    await handlers["voice_audio_chunk"](provider.hass, conn, chunk)
+    handlers["voice_audio_chunk"](provider.hass, conn, chunk)
+    handlers["voice_audio_chunk"](provider.hass, conn, chunk)
 
     assert queue.get_nowait() == b"first"
     assert caplog.text.count("Audio queue full") == 1
@@ -668,7 +668,7 @@ async def test_voice_pipeline_abort_cancels_task_and_sets_idle() -> None:
     provider.voice_pipelines["touch_1"] = {"task": task}
     sat = MagicMock()
     provider.assist_satellites["touch_1"] = sat
-    await handlers["voice_pipeline_abort"](
+    handlers["voice_pipeline_abort"](
         provider.hass,
         conn,
         {"id": 1, "type": "habitron/voice_pipeline_abort"},
@@ -686,7 +686,7 @@ async def test_voice_pipeline_abort_skips_done_task() -> None:
     provider.active_ws_connections["touch_1"] = conn
     task = MagicMock(done=lambda: True)
     provider.voice_pipelines["touch_1"] = {"task": task}
-    await handlers["voice_pipeline_abort"](
+    handlers["voice_pipeline_abort"](
         provider.hass,
         conn,
         {"id": 1, "type": "habitron/voice_pipeline_abort"},
@@ -705,7 +705,7 @@ async def test_voice_pipeline_end_puts_none_on_queue() -> None:
     provider.active_ws_connections["touch_1"] = conn
     queue: asyncio.Queue[bytes | None] = asyncio.Queue()
     provider.voice_pipelines["touch_1"] = {"queue": queue}
-    await handlers["voice_pipeline_end"](
+    handlers["voice_pipeline_end"](
         provider.hass,
         conn,
         {"id": 1, "type": "habitron/voice_pipeline_end"},
@@ -723,7 +723,7 @@ async def test_voice_pipeline_end_gets_into_a_full_queue() -> None:
     queue.put_nowait(b"chunk")
     provider.voice_pipelines["touch_1"] = {"queue": queue}
 
-    await handlers["voice_pipeline_end"](
+    handlers["voice_pipeline_end"](
         provider.hass,
         conn,
         {"id": 1, "type": "habitron/voice_pipeline_end"},
@@ -739,7 +739,7 @@ async def test_voice_pipeline_end_acks_for_inactive_pipeline() -> None:
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
-    await handlers["voice_pipeline_end"](
+    handlers["voice_pipeline_end"](
         provider.hass,
         conn,
         {"id": 1, "type": "habitron/voice_pipeline_end"},
@@ -761,7 +761,7 @@ async def test_tts_playback_finished_reaches_run_and_satellite() -> None:
     sat = MagicMock()
     sat.entity_id = "assist_satellite.touch_1"
     provider.assist_satellites["touch_1"] = sat
-    await handlers["tts_playback_finished"](
+    handlers["tts_playback_finished"](
         provider.hass,
         conn,
         {"id": 1, "type": "habitron/tts_playback_finished"},
@@ -781,7 +781,7 @@ async def test_webrtc_answer_sets_future_result() -> None:
     provider.active_ws_connections["touch_1"] = conn
     fut: asyncio.Future = asyncio.Future()
     provider.webrtc_futures["sess-1"] = fut
-    await handlers["webrtc_answer"](
+    handlers["webrtc_answer"](
         provider.hass,
         conn,
         {
@@ -803,7 +803,7 @@ async def test_webrtc_answer_without_sdp_fails_the_offer() -> None:
     provider.active_ws_connections["touch_1"] = conn
     fut: asyncio.Future = asyncio.Future()
     provider.webrtc_futures["sess-1"] = fut
-    await handlers["webrtc_answer"](
+    handlers["webrtc_answer"](
         provider.hass,
         conn,
         {
@@ -823,7 +823,7 @@ async def test_webrtc_answer_unknown_session_is_logged_not_raised() -> None:
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
-    await handlers["webrtc_answer"](
+    handlers["webrtc_answer"](
         provider.hass,
         conn,
         {
@@ -848,7 +848,7 @@ async def test_webrtc_candidate_forwards_to_send_message_when_callback_known() -
     provider.active_ws_connections["touch_1"] = conn
     sent = MagicMock()
     provider.webrtc_send_message_callbacks["sess-1"] = sent
-    await handlers["webrtc_candidate"](
+    handlers["webrtc_candidate"](
         provider.hass,
         conn,
         {
@@ -874,7 +874,7 @@ async def test_webrtc_candidate_may_leave_out_its_fields() -> None:
     provider.webrtc_send_message_callbacks["sess-1"] = sent
 
     msg = schema({"id": 1, "type": "habitron/webrtc_candidate", "session_id": "sess-1"})
-    await handlers["webrtc_candidate"](provider.hass, conn, msg)
+    handlers["webrtc_candidate"](provider.hass, conn, msg)
 
     assert sent.call_args.args[0].candidate.candidate is None
 
@@ -886,7 +886,7 @@ async def test_webrtc_candidate_queues_when_no_callback() -> None:
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
     provider.session_to_stream_map["sess-1"] = "touch_1"
-    await handlers["webrtc_candidate"](
+    handlers["webrtc_candidate"](
         provider.hass,
         conn,
         {
@@ -907,7 +907,7 @@ async def test_webrtc_candidate_for_unknown_session_is_dropped() -> None:
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
-    await handlers["webrtc_candidate"](
+    handlers["webrtc_candidate"](
         provider.hass,
         conn,
         {
@@ -933,7 +933,7 @@ async def test_snapshot_result_resolves_future_with_bytes() -> None:
     provider.active_ws_connections["touch_1"] = conn
     fut = asyncio.Future()
     provider.snapshot_futures["req-1"] = {"future": fut}
-    await handlers["snapshot_result"](
+    handlers["snapshot_result"](
         provider.hass,
         conn,
         {
@@ -954,7 +954,7 @@ async def test_snapshot_result_error_sets_exception() -> None:
     provider.active_ws_connections["touch_1"] = conn
     fut = asyncio.Future()
     provider.snapshot_futures["req-1"] = {"future": fut}
-    await handlers["snapshot_result"](
+    handlers["snapshot_result"](
         provider.hass,
         conn,
         {
@@ -979,7 +979,7 @@ async def test_snapshot_result_bad_base64_sets_exception() -> None:
         "custom_components.habitron.ws_provider.handlers.base64.b64decode",
         side_effect=ValueError("bad"),
     ):
-        await handlers["snapshot_result"](
+        handlers["snapshot_result"](
             provider.hass,
             conn,
             {
@@ -1000,7 +1000,7 @@ async def test_snapshot_result_missing_data_sets_exception() -> None:
     provider.active_ws_connections["touch_1"] = conn
     fut = asyncio.Future()
     provider.snapshot_futures["req-1"] = {"future": fut}
-    await handlers["snapshot_result"](
+    handlers["snapshot_result"](
         provider.hass,
         conn,
         {"id": 1, "type": "habitron/snapshot_result", "request_id": "req-1"},
@@ -1014,7 +1014,7 @@ async def test_snapshot_result_unknown_request_logs() -> None:
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
-    await handlers["snapshot_result"](
+    handlers["snapshot_result"](
         provider.hass,
         conn,
         {
@@ -1107,7 +1107,7 @@ async def test_update_media_state_forwards_to_player() -> None:
     provider.active_ws_connections["touch_1"] = conn
     player = MagicMock()
     provider.media_players["touch_1"] = player
-    await handlers["update_media_state"](
+    handlers["update_media_state"](
         provider.hass,
         conn,
         {
@@ -1126,7 +1126,7 @@ async def test_update_media_state_returns_failure_when_no_player() -> None:
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
-    await handlers["update_media_state"](
+    handlers["update_media_state"](
         provider.hass,
         conn,
         {
@@ -1247,7 +1247,7 @@ async def test_report_state_signals_sensors_and_records_version() -> None:
     with patch(
         "custom_components.habitron.ws_provider.handlers.async_dispatcher_send"
     ) as send:
-        await handlers["report_state"](
+        handlers["report_state"](
             provider.hass,
             conn,
             {"id": 1, "type": "habitron/report_state", "payload": payload},
@@ -1273,7 +1273,7 @@ async def test_report_state_without_version_keeps_the_reported_one() -> None:
     mod.client_version = "1.2.9"
     provider.module_by_stream = MagicMock(return_value=mod)
 
-    await handlers["report_state"](
+    handlers["report_state"](
         provider.hass,
         conn,
         {"id": 1, "type": "habitron/report_state", "payload": {"battery_level": 80}},
@@ -1315,7 +1315,7 @@ async def test_report_state_without_matching_module_still_signals() -> None:
     with patch(
         "custom_components.habitron.ws_provider.handlers.async_dispatcher_send"
     ) as send:
-        await handlers["report_state"](
+        handlers["report_state"](
             provider.hass,
             conn,
             {"id": 1, "type": "habitron/report_state", "payload": {}},
@@ -1324,6 +1324,21 @@ async def test_report_state_without_matching_module_still_signals() -> None:
 
 
 # ---------- Error paths (unknown client) ----------
+
+
+# Every field any of the handlers needs, so each reaches its client check.
+UNKNOWN_CLIENT_MSG = {
+    "id": 1,
+    "stream_name": "touch_1",
+    "version": "1.0",
+    "payload": {},
+    "disabled": False,
+    "session_id": "sess",
+    "sdp": "",
+    "request_id": "req",
+    "message": "hello",
+    "state": "playing",
+}
 
 
 @pytest.mark.parametrize(
@@ -1338,31 +1353,26 @@ async def test_report_state_without_matching_module_still_signals() -> None:
         "webrtc_answer",
         "webrtc_candidate",
         "snapshot_result",
-        "call_announcement",
         "update_media_state",
-        "media_next_track",
-        "media_previous_track",
         "report_state",
     ],
 )
-async def test_all_handlers_send_error_for_unknown_client(command: str) -> None:
+def test_callback_handlers_send_error_for_unknown_client(command: str) -> None:
     """Every handler that needs a registered client errors out for unknown clients."""
     provider = _make_provider()
-    handlers = _registered_handlers(provider)
     conn = _make_connection()
-    # No registration → unknown client → send_error
-    msg = {
-        "id": 1,
-        "type": f"habitron/{command}",
-        "stream_name": "touch_1",
-        "version": "1.0",
-        "payload": {},
-        "disabled": False,
-        "session_id": "sess",
-        "sdp": "",
-        "request_id": "req",
-        "message": "hello",
-        "state": "playing",
-    }
-    await handlers[command](provider.hass, conn, msg)
+    msg = {**UNKNOWN_CLIENT_MSG, "type": f"habitron/{command}"}
+    _registered_handlers(provider)[command](provider.hass, conn, msg)
+    conn.send_error.assert_called()
+
+
+@pytest.mark.parametrize(
+    "command", ["call_announcement", "media_next_track", "media_previous_track"]
+)
+async def test_async_handlers_send_error_for_unknown_client(command: str) -> None:
+    """Handlers that wait on the panel also error out for unknown clients."""
+    provider = _make_provider()
+    conn = _make_connection()
+    msg = {**UNKNOWN_CLIENT_MSG, "type": f"habitron/{command}"}
+    await _registered_handlers(provider)[command](provider.hass, conn, msg)
     conn.send_error.assert_called()

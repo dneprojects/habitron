@@ -8,6 +8,8 @@ rationale and implementation detail for each release.
 
 Cleanup from the core review learnings.
 
+- Websocket handlers that await nothing are `@callback` functions instead of
+  `@websocket_api.async_response` coroutines, so they run without a task.
 - Satellite without private base-class API: the listening signal follows the
   entity's own state change events instead of overriding `_set_state`
   (`async_write_ha_state` is final); `set_idle` uses `tts_response_finished`;
