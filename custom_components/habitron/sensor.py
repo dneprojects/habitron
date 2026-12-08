@@ -150,6 +150,7 @@ class HbtnSensorEntityDescription(SensorEntityDescription):
     diag_check: bool = False
     numbered: bool = False
     translated_name: bool = False
+    placeholders_fn: Callable[[BusMember], dict[str, str]] | None = None
 
 
 class HbtnDescribedSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
@@ -177,6 +178,8 @@ class HbtnDescribedSensor(CoordinatorEntity[HbtnCoordinator], SensorEntity):
             self._attr_unique_id = f"{self._attr_unique_id}_{sensor.nmbr}"
         if not description.translated_name:
             self._attr_name = sensor.name
+        if description.placeholders_fn is not None:
+            self._attr_translation_placeholders = description.placeholders_fn(sensor)
         if description.diag_check and sensor.is_diagnostic:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
             self._attr_entity_registry_enabled_default = False
@@ -256,6 +259,15 @@ def _ekey_user_name(module: Any, idx: int) -> str | None:
     return None if name in (USER_UNKNOWN, USER_ERROR) else name
 
 
+def _channel(member: BusMember) -> dict[str, str]:
+    return {"channel": str(member.nmbr + 1)}
+
+
+def _supply(member: BusMember) -> dict[str, str]:
+    # The bus names the rail, e.g. "Voltage 24V".
+    return {"voltage": member.name.rpartition(" ")[2]}
+
+
 def _host_sensor_value(hub: Any, idx: int) -> Any:
     # Readings default to a plausible 0 until the first host poll succeeded.
     return hub.sensors[idx].value if hub.host_diags_valid else None
@@ -267,6 +279,7 @@ def _host_diag_value(hub: Any, idx: int) -> Any:
 
 HUMIDITY_DESCRIPTION = HbtnSensorEntityDescription(
     key="humidity",
+    translated_name=True,
     device_class=SensorDeviceClass.HUMIDITY,
     native_unit_of_measurement=PERCENTAGE,
     state_class=SensorStateClass.MEASUREMENT,
@@ -274,6 +287,7 @@ HUMIDITY_DESCRIPTION = HbtnSensorEntityDescription(
 )
 ILLUMINANCE_DESCRIPTION = HbtnSensorEntityDescription(
     key="illuminance",
+    translated_name=True,
     device_class=SensorDeviceClass.ILLUMINANCE,
     native_unit_of_measurement=LIGHT_LUX,
     state_class=SensorStateClass.MEASUREMENT,
@@ -282,6 +296,7 @@ ILLUMINANCE_DESCRIPTION = HbtnSensorEntityDescription(
 WIND_DESCRIPTION = HbtnSensorEntityDescription(
     key="wind",
     translation_key="wind",
+    translated_name=True,
     device_class=SensorDeviceClass.WIND_SPEED,
     native_unit_of_measurement=UnitOfSpeed.METERS_PER_SECOND,
     state_class=SensorStateClass.MEASUREMENT,
@@ -301,12 +316,14 @@ WIND_PEAK_DESCRIPTION = HbtnSensorEntityDescription(
 AIRQUALITY_DESCRIPTION = HbtnSensorEntityDescription(
     key="airquality",
     translation_key="airquality",
+    translated_name=True,
     native_unit_of_measurement=PERCENTAGE,
     state_class=SensorStateClass.MEASUREMENT,
     value_fn=_sensor_value,
 )
 TEMP_DESCRIPTION = HbtnSensorEntityDescription(
     key="temperature",
+    translated_name=True,
     device_class=SensorDeviceClass.TEMPERATURE,
     native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     state_class=SensorStateClass.MEASUREMENT,
@@ -314,6 +331,8 @@ TEMP_DESCRIPTION = HbtnSensorEntityDescription(
 )
 TEMP_EXT_DESCRIPTION = HbtnSensorEntityDescription(
     key="temperature_external",
+    translation_key="temperature_external",
+    translated_name=True,
     device_class=SensorDeviceClass.TEMPERATURE,
     native_unit_of_measurement=UnitOfTemperature.CELSIUS,
     state_class=SensorStateClass.MEASUREMENT,
@@ -332,6 +351,9 @@ ANALOG_DESCRIPTION = HbtnSensorEntityDescription(
 # Router streams share a key, so the member number tells them apart.
 CURRENT_DESCRIPTION = HbtnSensorEntityDescription(
     key="current",
+    translation_key="channel_current",
+    translated_name=True,
+    placeholders_fn=_channel,
     device_class=SensorDeviceClass.CURRENT,
     native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
     state_class=SensorStateClass.MEASUREMENT,
@@ -342,6 +364,9 @@ CURRENT_DESCRIPTION = HbtnSensorEntityDescription(
 )
 VOLTAGE_DESCRIPTION = HbtnSensorEntityDescription(
     key="voltage",
+    translation_key="supply_voltage",
+    translated_name=True,
+    placeholders_fn=_supply,
     device_class=SensorDeviceClass.VOLTAGE,
     native_unit_of_measurement=UnitOfElectricPotential.VOLT,
     state_class=SensorStateClass.MEASUREMENT,
@@ -353,6 +378,8 @@ VOLTAGE_DESCRIPTION = HbtnSensorEntityDescription(
 TIMEOUT_DESCRIPTION = HbtnSensorEntityDescription(
     key="timeout",
     translation_key="time_out",
+    translated_name=True,
+    placeholders_fn=_channel,
     state_class=SensorStateClass.MEASUREMENT,
     value_fn=lambda module, idx: module.chan_timeouts[idx].value,
     subscribe_fn=lambda module, member: module.chan_timeouts[member.nmbr],

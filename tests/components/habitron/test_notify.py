@@ -32,7 +32,8 @@ def test_gsm_message_unique_id() -> None:
     module = _gsm_module()
     entity = HbtnGSMMessage(module, module.gsm_numbers[0], _coordinator())
     assert entity.unique_id == "MOD-GSM_sms_1"
-    assert entity.name == "SMS 0170 1234"
+    assert entity.translation_key == "sms"
+    assert entity.translation_placeholders == {"name": "0170 1234"}
 
 
 async def test_gsm_message_sends_known_message() -> None:

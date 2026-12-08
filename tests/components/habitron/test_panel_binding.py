@@ -22,14 +22,11 @@ from custom_components.habitron.const import (
 from custom_components.habitron.ws_provider.binding import PanelBindings
 from custom_components.habitron.ws_provider.handlers import register_handlers
 from homeassistant.components.repairs import DOMAIN as REPAIRS_DOMAIN
-from homeassistant.const import CONF_HOST
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import Unauthorized
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
-
-from .const import MOCK_HOST
 
 TOUCH = "Smart Controller Touch"
 STREAM = "touch_4"
@@ -328,7 +325,7 @@ async def test_options_flow_stores_the_panel_user(
     ) as mock_reload:
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
-            user_input={CONF_HOST: MOCK_HOST, KEY_TOKEN: "", CONF_PANEL_USER: user.id},
+            user_input={CONF_PANEL_USER: user.id},
         )
         await hass.async_block_till_done()
 
@@ -366,7 +363,7 @@ async def test_options_flow_releases_a_panel_binding(
     ):
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
-            user_input={CONF_HOST: MOCK_HOST, CONF_UNBIND_PANELS: [STREAM]},
+            user_input={CONF_UNBIND_PANELS: [STREAM]},
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert _bindings(entry).users == {}

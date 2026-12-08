@@ -37,11 +37,13 @@
       "reconfigure": {
         "data": {
           "host": "Host-Name oder IP des SmartHub",
-          "websock_token": "Token zur Websocket-Authentifizierung"
+          "websock_token": "Token zur Websocket-Authentifizierung",
+          "remove_token": "Token entfernen"
         },
         "data_description": {
           "host": "DNS-Name oder IPv4-Adresse des SmartHub. \"local\" verwenden, wenn Home Assistant auf dem SmartCenter selbst läuft.",
-          "websock_token": "Optionales Long-Lived-Access-Token, nur nötig, wenn SC Touch und Assist auf einer entfernten Home-Assistant-Instanz laufen."
+          "websock_token": "Optionales Long-Lived-Access-Token. Leer lassen, um das gespeicherte zu behalten.",
+          "remove_token": "Löscht das gespeicherte Token."
         },
         "title": "SmartHub-Verbindung neu konfigurieren"
       },
@@ -56,30 +58,17 @@
     }
   },
   "options": {
-    "abort": {
-      "unique_id_mismatch": "Unter dieser Adresse antwortet ein anderer SmartHub. Richten Sie diesen Hub als neuen Eintrag ein."
-    },
-    "error": {
-      "cannot_connect": "Keine Verbindung zum SmartHub",
-      "host_not_found": "Hostname nicht gefunden, evtl. IP eingeben",
-      "unknown": "Unerwarteter Fehler",
-      "no_mac_address": "Der SmartHub hat keine MAC-Adresse gemeldet. Home Assistant braucht sie, um Hubs voneinander zu unterscheiden. Bitte aktualisieren Sie die SmartHub-Software."
-    },
     "step": {
       "init": {
         "data": {
-          "host": "Host-Name oder IP des SmartHub",
-          "websock_token": "Token zur Websocket-Authentifizierung",
           "panel_user": "Panel-Benutzer",
           "unbind_panels": "Panel-Bindungen lösen"
         },
         "data_description": {
-          "host": "DNS-Name oder IPv4-Adresse des SmartHub. \"local\" verwenden, wenn Home Assistant auf dem SmartCenter selbst läuft.",
-          "websock_token": "Optionales Long-Lived-Access-Token, nur nötig, wenn SC Touch und Assist auf einer entfernten Home-Assistant-Instanz laufen.",
           "panel_user": "Home-Assistant-Benutzer, mit dem sich die SC-Touch-Panels anmelden, zusätzlich zum Benutzer, an den ein Panel gebunden ist. Leer: Jedes Panel wird an den Benutzer gebunden, der es zuerst verbindet.",
           "unbind_panels": "Ausgewählte Panels verlieren beim Speichern ihren gebundenen Benutzer."
         },
-        "title": "Einstellungen zur Kommunikation"
+        "title": "SC-Touch-Benutzer"
       }
     }
   },
@@ -161,7 +150,7 @@
     },
     "light": {
       "dimmed_output": {
-        "name": "Gedimmter Ausgang"
+        "name": "Gedimmter Ausgang {nmbr}"
       },
       "color_ambient": {
         "name": "Farbe Ambiente"
@@ -198,6 +187,9 @@
       },
       "color_corner_4_named": {
         "name": "Farbe Ecke 4: {name}"
+      },
+      "output": {
+        "name": "Ausgang {nmbr}"
       }
     },
     "assist_satellite": {
@@ -217,7 +209,7 @@
     },
     "number": {
       "analog_output": {
-        "name": "Analoger Ausgang"
+        "name": "Analoger Ausgang {nmbr}"
       }
     },
     "sensor": {
@@ -258,7 +250,7 @@
         "name": "Zähler {number}: {name}"
       },
       "time_out": {
-        "name": "Timeout"
+        "name": "Timeouts Kanal {channel}"
       },
       "airquality": {
         "name": "Luftqualität"
@@ -484,6 +476,15 @@
       },
       "client_soh": {
         "name": "Akku-SoH"
+      },
+      "temperature_external": {
+        "name": "Externe Temperatur"
+      },
+      "channel_current": {
+        "name": "Strom Kanal {channel}"
+      },
+      "supply_voltage": {
+        "name": "Spannung {voltage}"
       }
     },
     "switch": {
@@ -531,6 +532,9 @@
       },
       "led_red_named": {
         "name": "LED rot {nmbr}: {name}"
+      },
+      "output": {
+        "name": "Ausgang {nmbr}"
       }
     },
     "select": {
@@ -637,6 +641,14 @@
     "notify": {
       "display_message": {
         "name": "Meldung"
+      },
+      "sms": {
+        "name": "SMS {name}"
+      }
+    },
+    "cover": {
+      "cover": {
+        "name": "Rollladen {nmbr}"
       }
     }
   },

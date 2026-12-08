@@ -25,10 +25,14 @@ from homeassistant.const import CONF_HOST, CONF_PORT, CONF_TOKEN
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
@@ -52,6 +56,8 @@ if TYPE_CHECKING:
     from .ws_provider.binding import PanelBindings
 
 _LOGGER = logging.getLogger(__name__)
+
+CONF_REMOVE_TOKEN = "remove_token"
 
 
 async def _own_ips(hass: HomeAssistant) -> set[str]:
@@ -581,6 +587,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="sea_not_supported")
 
         if user_input is not None:
+            # The stored token is never shown: empty keeps it.
+            remove = user_input.pop(CONF_REMOVE_TOKEN, False)
+            token = user_input.pop(KEY_TOKEN, "")
+            if token or remove:
+                user_input[KEY_TOKEN] = token
             secret = entry_secret(existing)
             try:
                 await validate_input(self.hass, user_input, secret)
@@ -610,6 +621,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         )
                     return result
 
+        remove_field: dict[Any, Any] = {}
+        if existing.data.get(KEY_TOKEN):
+            remove_field[probatio.Optional(CONF_REMOVE_TOKEN, default=False)] = (
+                BooleanSelector()
+            )
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=probatio.Schema(
@@ -617,9 +633,10 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     probatio.Required(
                         CONF_HOST, default=existing.data.get(CONF_HOST)
                     ): str,
-                    probatio.Optional(
-                        KEY_TOKEN, default=existing.data.get(KEY_TOKEN, "")
-                    ): str,
+                    probatio.Optional(KEY_TOKEN): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                    ),
+                    **remove_field,
                 }
             ),
             errors=errors,
@@ -664,49 +681,20 @@ class MyOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        """Manage the options."""
-        errors: dict[str, str] = {}
-
+        """Manage the panel users; host and token are set by reconfigure."""
         if user_input is not None:
-            secret = entry_secret(self.config_entry)
-            try:
-                await validate_input(self.hass, user_input, secret)
-                unique_id = await _async_hub_mac(
-                    await _async_dial_host(self.hass, user_input[CONF_HOST]), secret
-                )
-            except CannotConnect:
-                errors["base"] = "cannot_connect"
-            except HostNotFound:
-                errors["base"] = "host_not_found"
-            except Exception:  # pylint: disable=broad-except
-                _LOGGER.exception("Options flow error")
-                errors["base"] = "unknown"
-            else:
-                if unique_id is None:
-                    errors["base"] = "no_mac_address"
-                elif not _is_same_hub(self.hass, self.config_entry, unique_id):
-                    return self.async_abort(reason="unique_id_mismatch")
-                else:
-                    # Host and token live in the entry data; the pairing stays.
-                    # One update, so the update listener reloads only once.
-                    options = {
-                        k: v
-                        for k, v in self.config_entry.options.items()
-                        if k != CONF_PANEL_USER
-                    }
-                    if panel_user := user_input.pop(CONF_PANEL_USER, None):
-                        options[CONF_PANEL_USER] = panel_user
-                    unbind = user_input.pop(CONF_UNBIND_PANELS, [])
-                    if unbind and (bindings := self._bindings()):
-                        await bindings.async_unbind(unbind)
-                    self.hass.config_entries.async_update_entry(
-                        self.config_entry,
-                        data={**self.config_entry.data, **user_input},
-                        options=options,
-                    )
-                    return self.async_create_entry(data=options)
+            options = {
+                k: v
+                for k, v in self.config_entry.options.items()
+                if k != CONF_PANEL_USER
+            }
+            if panel_user := user_input.get(CONF_PANEL_USER):
+                options[CONF_PANEL_USER] = panel_user
+            unbind = user_input.get(CONF_UNBIND_PANELS, [])
+            if unbind and (bindings := self._bindings()):
+                await bindings.async_unbind(unbind)
+            return self.async_create_entry(data=options)
 
-        current_config = self.config_entry.data
         unbind_field: dict[Any, Any] = {}
         if bound_panels := await self._bound_panel_options():
             unbind_field[probatio.Optional(CONF_UNBIND_PANELS)] = SelectSelector(
@@ -721,12 +709,6 @@ class MyOptionsFlowHandler(config_entries.OptionsFlow):
             step_id="init",
             data_schema=probatio.Schema(
                 {
-                    probatio.Required(
-                        CONF_HOST, default=current_config.get(CONF_HOST)
-                    ): str,
-                    probatio.Optional(
-                        KEY_TOKEN, default=current_config.get(KEY_TOKEN, "")
-                    ): str,
                     probatio.Optional(
                         CONF_PANEL_USER,
                         description={
@@ -747,7 +729,6 @@ class MyOptionsFlowHandler(config_entries.OptionsFlow):
                     **unbind_field,
                 }
             ),
-            errors=errors,
         )
 
 

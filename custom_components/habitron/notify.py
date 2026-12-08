@@ -72,7 +72,8 @@ class HbtnGSMMessage(CoordinatorEntity[HbtnCoordinator], NotifyEntity):
         self._module = module
         self.messages = module.messages
         self.sms_id = gsm_number.nmbr
-        self._attr_name = f"SMS {gsm_number.name}"
+        self._attr_translation_key = "sms"
+        self._attr_translation_placeholders = {"name": gsm_number.name}
         self._attr_unique_id = _gsm_unique_id(module, gsm_number)
 
     @property

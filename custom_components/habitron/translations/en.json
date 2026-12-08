@@ -37,11 +37,13 @@
       "reconfigure": {
         "data": {
           "host": "Host name or IP of SmartHub",
-          "websock_token": "Token for websocket authentication"
+          "websock_token": "Token for websocket authentication",
+          "remove_token": "Remove token"
         },
         "data_description": {
           "host": "DNS name or IPv4 address of the SmartHub. Use \"local\" if Home Assistant runs on the SmartCenter itself.",
-          "websock_token": "Optional long-lived access token, only required when SC Touch and Assist run on a remote Home Assistant instance."
+          "websock_token": "Optional long-lived access token. Leave empty to keep the stored one.",
+          "remove_token": "Deletes the stored token."
         },
         "title": "Reconfigure SmartHub connection"
       },
@@ -56,30 +58,17 @@
     }
   },
   "options": {
-    "abort": {
-      "unique_id_mismatch": "The SmartHub at this address is a different hub. Set up that hub as a new entry instead."
-    },
-    "error": {
-      "cannot_connect": "Cannot connect to SmartHub",
-      "host_not_found": "Host name not found, try with IP",
-      "unknown": "Unexpected error",
-      "no_mac_address": "The SmartHub did not report a MAC address, which Home Assistant needs to tell one hub from another. Please update the SmartHub software."
-    },
     "step": {
       "init": {
         "data": {
-          "host": "Host name or IP of SmartHub",
-          "websock_token": "Token for websocket authentication",
           "panel_user": "Panel user",
           "unbind_panels": "Release panel bindings"
         },
         "data_description": {
-          "host": "DNS name or IPv4 address of the SmartHub. Use \"local\" if Home Assistant runs on the SmartCenter itself.",
-          "websock_token": "Optional long-lived access token, only required when SC Touch and Assist run on a remote Home Assistant instance.",
           "panel_user": "Home Assistant user the SC Touch panels log in with, in addition to the user a panel is bound to. If empty, each panel is bound to the user that first connects it.",
           "unbind_panels": "Selected panels lose their bound user when saved."
         },
-        "title": "Setup communication"
+        "title": "SC Touch users"
       }
     }
   },
@@ -161,7 +150,7 @@
     },
     "light": {
       "dimmed_output": {
-        "name": "Dimmed output"
+        "name": "Dimmed output {nmbr}"
       },
       "color_ambient": {
         "name": "Color Ambient"
@@ -198,6 +187,9 @@
       },
       "color_corner_4_named": {
         "name": "Color Corner 4: {name}"
+      },
+      "output": {
+        "name": "Output {nmbr}"
       }
     },
     "assist_satellite": {
@@ -217,7 +209,7 @@
     },
     "number": {
       "analog_output": {
-        "name": "Analog output"
+        "name": "Analog output {nmbr}"
       }
     },
     "sensor": {
@@ -258,7 +250,7 @@
         "name": "Cnt{number}: {name}"
       },
       "time_out": {
-        "name": "Timeout"
+        "name": "Timeouts channel {channel}"
       },
       "airquality": {
         "name": "Air quality"
@@ -484,6 +476,15 @@
       },
       "client_soh": {
         "name": "Battery state of health"
+      },
+      "temperature_external": {
+        "name": "External temperature"
+      },
+      "channel_current": {
+        "name": "Current channel {channel}"
+      },
+      "supply_voltage": {
+        "name": "Voltage {voltage}"
       }
     },
     "switch": {
@@ -531,6 +532,9 @@
       },
       "led_red_named": {
         "name": "LED red {nmbr}: {name}"
+      },
+      "output": {
+        "name": "Output {nmbr}"
       }
     },
     "select": {
@@ -637,6 +641,14 @@
     "notify": {
       "display_message": {
         "name": "Message"
+      },
+      "sms": {
+        "name": "SMS {name}"
+      }
+    },
+    "cover": {
+      "cover": {
+        "name": "Cover {nmbr}"
       }
     }
   },

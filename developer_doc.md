@@ -4,6 +4,38 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.10b6
+
+Decisions from the review (1, 2, 4); 3 waits for 3.4.10 stable.
+
+- Names from translations instead of fixed English words. Module sensors
+  Temperature/Humidity/Illuminance have no name of their own, so HA takes the
+  device class name; Temperature ext. is `temperature_external`, Wind and
+  Airquality use their existing keys. Router sensors: `channel_current` and
+  `time_out` with `{channel}`, `supply_voltage` with `{voltage}` taken from the
+  bus name ("Voltage 24V" -> "24V"); descriptions carry `placeholders_fn`.
+  Unnamed outputs: `HabitronEntity._name_from_bus` sets the bus name, else the
+  translation key with `{nmbr}` (`output`, `dimmed_output`, `analog_output`;
+  the latter two keep their icons). Covers `cover`, SMS targets `sms` with
+  `{name}`. The module firmware update drops its name and takes the device
+  class name. Unique ids and registry names are unchanged.
+- Options flow: only panel user and panel unbinding, no connection test, no
+  entry data written. Reconfigure: the token is a password `TextSelector`
+  without default; empty keeps the stored token, `remove_token` (shown only
+  when a token is stored) sets it to "". The options' error and abort strings
+  are gone.
+- Websocket: `call_announcement` (`invalid_format`, `not_found`,
+  `announcement_failed`), `update_media_state` (`not_found`) and
+  `media_next_track`/`media_previous_track` (`not_found`,
+  `media_command_failed`) answer with `send_error` instead of a result with
+  `{"success": False}`; success is an empty result. The app sends these
+  without awaiting the result and ignores the codes (checked with the Flutter
+  session, every app since 1.2.9). `voice_pipeline_end` for an ended pipeline
+  stays an acknowledge: the run may end first.
+- Open (decision 3): protocol knowledge (sensor names, router rails, member
+  types) moves into habitron_client 2.8.0 after 3.4.10 stable; the library
+  release needs explicit approval.
+
 ## v3.4.10b5
 
 Cleanup from the core review learnings.

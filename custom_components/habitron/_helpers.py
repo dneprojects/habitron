@@ -190,6 +190,14 @@ class HabitronEntity(CoordinatorEntity["HbtnCoordinator"]):
         """Return the bus client, for sending commands."""
         return self.coordinator.client
 
+    def _name_from_bus(self, name: str, unnamed_key: str) -> None:
+        """Take the bus name; without one, a translated name with the number."""
+        self._attr_translation_placeholders = {"nmbr": str(self._nmbr + 1)}
+        if name.strip():
+            self._attr_name = name
+        else:
+            self._attr_translation_key = unnamed_key
+
     async def async_added_to_hass(self) -> None:
         """Follow the member's pushed changes."""
         await super().async_added_to_hass()

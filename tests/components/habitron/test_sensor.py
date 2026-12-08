@@ -344,8 +344,8 @@ def test_module_sensor_descriptions_by_member_name(
     assert tuple(description.key for description in descriptions) == keys
 
 
-def test_temperature_sensor_named_after_its_member() -> None:
-    """A module temperature keeps the member name and a bare key unique id."""
+def test_temperature_sensor_has_a_bare_key_unique_id() -> None:
+    """A module temperature has a bare key unique id and no name of its own."""
     mod = _make_hbtnsensor_module()
     desc = _make_sensor_descriptor(name="Temperature", type_=1)
     entity = HbtnDescribedSensor(
@@ -353,7 +353,7 @@ def test_temperature_sensor_named_after_its_member() -> None:
     )
     entity.async_write_ha_state = MagicMock()
     assert entity.unique_id == "MOD-1_temperature"
-    assert entity.name == "Temperature"
+    assert not hasattr(entity, "_attr_name")
     assert entity.state_class is SensorStateClass.MEASUREMENT
     assert entity.entity_registry_enabled_default is True
     entity._handle_coordinator_update()
@@ -1006,6 +1006,38 @@ async def test_sensors_start_with_the_model_value(
     sensor_state = hass.states.get(entity_id)
     assert sensor_state.state == state
     assert sensor_state.attributes["unit_of_measurement"] == unit
+
+
+@pytest.mark.parametrize(
+    ("unique_id", "name"),
+    [
+        pytest.param("MOD-1_temperature", "Temperature", id="device-class"),
+        pytest.param(
+            "MOD-1_temperature_external", "External temperature", id="external"
+        ),
+        pytest.param("rt_1_voltage_0", "Voltage 5V", id="rail"),
+        pytest.param("rt_1_current_1", "Current channel 2", id="channel"),
+    ],
+)
+async def test_sensor_names_come_from_the_translations(
+    entity_registry: er.EntityRegistry,
+    setup_with_model: Callable[[Router, SmartHub], Awaitable[MockConfigEntry]],
+    unique_id: str,
+    name: str,
+) -> None:
+    """Fixed bus names are translated; HA's device class name where it fits."""
+    router, hub = _model()
+    router.modules[0].sensors.append(
+        Sensor(name="Temperature ext.", nmbr=1, type=1, value=19.0)
+    )
+    router.chan_currents = [
+        Diagnostic(name=f"Current channel {i + 1}", nmbr=i, type=1, value=0.1)
+        for i in range(2)
+    ]
+    await setup_with_model(router, hub)
+
+    entity_id = entity_registry.async_get_entity_id("sensor", DOMAIN, unique_id)
+    assert entity_registry.async_get(entity_id).original_name == name
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

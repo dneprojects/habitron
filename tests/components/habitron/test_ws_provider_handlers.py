@@ -1030,34 +1030,45 @@ async def test_snapshot_result_unknown_request_logs() -> None:
 # ---------- call_announcement ----------
 
 
-async def test_call_announcement_missing_text_sends_failure() -> None:
-    """An announcement with no message text returns a failure result."""
+def _failing(*methods: str) -> MagicMock:
+    """Return a satellite or player whose ``methods`` raise."""
+    return MagicMock(
+        **{
+            method: AsyncMock(side_effect=HomeAssistantError("oops"))
+            for method in methods
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("message", "satellites", "code"),
+    [
+        pytest.param("", {"touch_1": MagicMock()}, "invalid_format", id="no-text"),
+        pytest.param("hello", {}, "not_found", id="no-satellite"),
+        pytest.param(
+            "hi",
+            {"touch_1": _failing("async_internal_announce")},
+            "announcement_failed",
+            id="failed",
+        ),
+    ],
+)
+async def test_call_announcement_answers_with_an_error(
+    message: str, satellites: dict[str, MagicMock], code: str
+) -> None:
+    """A failed announcement is a websocket error, not a result."""
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
+    provider.assist_satellites.update(satellites)
     await handlers["call_announcement"](
         provider.hass,
         conn,
-        {"id": 1, "type": "habitron/call_announcement", "message": ""},
+        {"id": 1, "type": "habitron/call_announcement", "message": message},
     )
-    result = conn.send_result.call_args.args
-    assert result[1]["success"] is False
-
-
-async def test_call_announcement_no_satellite_sends_failure() -> None:
-    """An announcement without a registered satellite returns a failure result."""
-    provider = _make_provider()
-    handlers = _registered_handlers(provider)
-    conn = _make_connection()
-    provider.active_ws_connections["touch_1"] = conn
-    await handlers["call_announcement"](
-        provider.hass,
-        conn,
-        {"id": 1, "type": "habitron/call_announcement", "message": "hello"},
-    )
-    result = conn.send_result.call_args.args
-    assert result[1]["success"] is False
+    conn.send_result.assert_not_called()
+    assert conn.send_error.call_args.args[:2] == (1, code)
 
 
 async def test_call_announcement_forwards_to_satellite() -> None:
@@ -1076,24 +1087,6 @@ async def test_call_announcement_forwards_to_satellite() -> None:
     )
     sat.async_internal_announce.assert_awaited()
     conn.send_result.assert_called_with(1)
-
-
-async def test_call_announcement_satellite_error_returned() -> None:
-    """A satellite exception is caught and surfaced in the result."""
-    provider = _make_provider()
-    handlers = _registered_handlers(provider)
-    conn = _make_connection()
-    provider.active_ws_connections["touch_1"] = conn
-    sat = MagicMock()
-    sat.async_internal_announce = AsyncMock(side_effect=HomeAssistantError("oops"))
-    provider.assist_satellites["touch_1"] = sat
-    await handlers["call_announcement"](
-        provider.hass,
-        conn,
-        {"id": 1, "type": "habitron/call_announcement", "message": "hi"},
-    )
-    result = conn.send_result.call_args.args
-    assert result[1]["success"] is False
 
 
 # ---------- update_media_state ----------
@@ -1120,8 +1113,8 @@ async def test_update_media_state_forwards_to_player() -> None:
     player.update_from_client.assert_called_with("playing", {"volume_level": 0.5})
 
 
-async def test_update_media_state_returns_failure_when_no_player() -> None:
-    """Without a registered player the response is a failure."""
+async def test_update_media_state_without_player_is_an_error() -> None:
+    """Without a registered player the answer is a websocket error."""
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
@@ -1136,100 +1129,64 @@ async def test_update_media_state_returns_failure_when_no_player() -> None:
             "attributes": {},
         },
     )
-    result = conn.send_result.call_args.args
-    assert result[1]["success"] is False
+    conn.send_result.assert_not_called()
+    assert conn.send_error.call_args.args[:2] == (1, "not_found")
 
 
 # ---------- media_next_track / media_previous_track ----------
 
 
-async def test_media_next_track_forwards_to_player() -> None:
-    """A next_track command delegates to the player."""
+@pytest.mark.parametrize("direction", ["next", "previous"])
+async def test_media_track_forwards_to_player(direction: str) -> None:
+    """A track command delegates to the player and answers with an empty result."""
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
-    player = MagicMock()
-    player.async_media_next_track = AsyncMock()
+    method = f"async_media_{direction}_track"
+    player = MagicMock(**{method: AsyncMock()})
     provider.media_players["touch_1"] = player
-    await handlers["media_next_track"](
+    await handlers[f"media_{direction}_track"](
         provider.hass,
         conn,
-        {"id": 1, "type": "habitron/media_next_track"},
+        {"id": 1, "type": f"habitron/media_{direction}_track"},
     )
-    player.async_media_next_track.assert_awaited()
-    result = conn.send_result.call_args.args
-    assert result[1]["success"] is True
+    getattr(player, method).assert_awaited_once()
+    conn.send_result.assert_called_once_with(1)
 
 
-async def test_media_next_track_player_exception_returns_failure() -> None:
-    """A failing next_track delegation reports success=False."""
+@pytest.mark.parametrize("direction", ["next", "previous"])
+@pytest.mark.parametrize(
+    ("players", "code"),
+    [
+        pytest.param({}, "not_found", id="no-player"),
+        pytest.param(
+            {
+                "touch_1": _failing(
+                    "async_media_next_track", "async_media_previous_track"
+                )
+            },
+            "media_command_failed",
+            id="failed",
+        ),
+    ],
+)
+async def test_media_track_answers_with_an_error(
+    direction: str, players: dict[str, MagicMock], code: str
+) -> None:
+    """A track command without a player, or a failing one, is a websocket error."""
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
-    player = MagicMock()
-    player.async_media_next_track = AsyncMock(side_effect=HomeAssistantError("boom"))
-    provider.media_players["touch_1"] = player
-    await handlers["media_next_track"](
+    provider.media_players.update(players)
+    await handlers[f"media_{direction}_track"](
         provider.hass,
         conn,
-        {"id": 1, "type": "habitron/media_next_track"},
+        {"id": 1, "type": f"habitron/media_{direction}_track"},
     )
-    result = conn.send_result.call_args.args
-    assert result[1]["success"] is False
-
-
-async def test_media_next_track_no_player_reports_false() -> None:
-    """Without a player, next_track reports success=False."""
-    provider = _make_provider()
-    handlers = _registered_handlers(provider)
-    conn = _make_connection()
-    provider.active_ws_connections["touch_1"] = conn
-    await handlers["media_next_track"](
-        provider.hass,
-        conn,
-        {"id": 1, "type": "habitron/media_next_track"},
-    )
-    result = conn.send_result.call_args.args
-    assert result[1]["success"] is False
-
-
-async def test_media_previous_track_forwards_to_player() -> None:
-    """A previous_track command delegates to the player."""
-    provider = _make_provider()
-    handlers = _registered_handlers(provider)
-    conn = _make_connection()
-    provider.active_ws_connections["touch_1"] = conn
-    player = MagicMock()
-    player.async_media_previous_track = AsyncMock()
-    provider.media_players["touch_1"] = player
-    await handlers["media_previous_track"](
-        provider.hass,
-        conn,
-        {"id": 1, "type": "habitron/media_previous_track"},
-    )
-    player.async_media_previous_track.assert_awaited()
-    result = conn.send_result.call_args.args
-    assert result[1]["success"] is True
-
-
-async def test_media_previous_track_player_exception_returns_failure() -> None:
-    """A failing previous_track delegation reports success=False."""
-    provider = _make_provider()
-    handlers = _registered_handlers(provider)
-    conn = _make_connection()
-    provider.active_ws_connections["touch_1"] = conn
-    player = MagicMock()
-    player.async_media_previous_track = AsyncMock(side_effect=HomeAssistantError("x"))
-    provider.media_players["touch_1"] = player
-    await handlers["media_previous_track"](
-        provider.hass,
-        conn,
-        {"id": 1, "type": "habitron/media_previous_track"},
-    )
-    result = conn.send_result.call_args.args
-    assert result[1]["success"] is False
+    conn.send_result.assert_not_called()
+    assert conn.send_error.call_args.args[:2] == (1, code)
 
 
 # ---------- report_state ----------

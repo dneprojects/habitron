@@ -10,10 +10,12 @@ from habitron_client import (
     HabitronProtocolError,
     HabitronTimeoutError,
 )
+import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron.config_flow import (
+    CONF_REMOVE_TOKEN,
     CannotConnect,
     ConfigFlow,
     HostNotFound,
@@ -23,6 +25,7 @@ from custom_components.habitron.config_flow import (
 )
 from custom_components.habitron.const import (
     CONF_DEFAULT_HOST,
+    CONF_PANEL_USER,
     DOMAIN,
     KEY_PAIRING,
     KEY_TOKEN,
@@ -2066,32 +2069,30 @@ async def test_options_flow(
     mock_ws_provider: MagicMock,
     mock_coordinator_refresh,
 ) -> None:
-    """The options flow updates the entry's options."""
+    """The options set the panel user; host and token belong to reconfigure."""
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+    user = await hass.auth.async_create_user("Panel")
+    data = dict(mock_config_entry.data)
+    options = {**mock_config_entry.options, CONF_PANEL_USER: user.id}
 
     result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "init"
+    assert set(result["data_schema"].schema) == {CONF_PANEL_USER}
 
-    options = dict(mock_config_entry.options)
-    new_input = {
-        CONF_HOST: "192.168.1.77",
-        "websock_token": "test-token-not-real",
-    }
     with patch.object(
         hass.config_entries, "async_reload", return_value=True
     ) as mock_reload:
         result = await hass.config_entries.options.async_configure(
-            result["flow_id"], user_input=new_input
+            result["flow_id"], user_input={CONF_PANEL_USER: user.id}
         )
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert mock_config_entry.data[CONF_HOST] == "192.168.1.77"
     assert mock_config_entry.options == options
-    # Only the update listener reloads.
+    assert mock_config_entry.data == data
     mock_reload.assert_called_once_with(mock_config_entry.entry_id)
 
 
@@ -2415,69 +2416,6 @@ async def test_reconfigure_flow_surfaces_unknown(
     assert result["errors"] == {"base": "unknown"}
 
 
-async def test_options_flow_surfaces_cannot_connect(
-    hass: HomeAssistant,
-    setup_homeassistant: None,
-    mock_config_entry: MockConfigEntry,
-    mock_habitron_client: MagicMock,
-    mock_coordinator_setup: None,
-    mock_ws_provider: MagicMock,
-    mock_coordinator_refresh,
-) -> None:
-    """A failing connect probe in the options flow surfaces ``cannot_connect``."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    mock_habitron_client.return_value = (False, "")
-    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
-    new_input = {
-        CONF_HOST: MOCK_HOST,
-        "websock_token": "",
-    }
-    result = await hass.config_entries.options.async_configure(
-        result["flow_id"], user_input=new_input
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": "cannot_connect"}
-
-
-@pytest.mark.parametrize(
-    ("side_effect", "error"),
-    [
-        pytest.param(HostNotFound(), "host_not_found", id="host-not-found"),
-        pytest.param(ValueError("boom"), "unknown", id="unexpected"),
-    ],
-)
-async def test_options_flow_maps_validation_errors(
-    hass: HomeAssistant,
-    setup_homeassistant: None,
-    mock_config_entry: MockConfigEntry,
-    mock_habitron_client: MagicMock,
-    mock_coordinator_setup: None,
-    mock_ws_provider: MagicMock,
-    mock_coordinator_refresh: AsyncMock,
-    side_effect: Exception,
-    error: str,
-) -> None:
-    """Validation errors in the options flow surface as form errors."""
-    mock_config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
-    with patch(
-        "custom_components.habitron.config_flow.validate_input",
-        side_effect=side_effect,
-    ):
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"],
-            user_input={CONF_HOST: MOCK_HOST, "websock_token": ""},
-        )
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {"base": error}
-
-
 async def test_canonical_host_collapses_local_addresses(
     hass: HomeAssistant,
     mock_habitron_client: MagicMock,
@@ -2522,6 +2460,77 @@ async def test_validate_input_accepts_a_second_local_address(
 
 
 @pytest.mark.parametrize(
+    ("stored", "fields"),
+    [
+        pytest.param(
+            "stored-token-not-real",
+            {CONF_HOST, KEY_TOKEN, CONF_REMOVE_TOKEN},
+            id="token",
+        ),
+        pytest.param("", {CONF_HOST, KEY_TOKEN}, id="no-token"),
+    ],
+)
+async def test_reconfigure_never_shows_the_token(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_habitron_client: MagicMock,
+    stored: str,
+    fields: set[str],
+) -> None:
+    """The token field starts empty; removing it is offered only when stored."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=MOCK_NAME,
+        unique_id=MOCK_UID,
+        data={CONF_HOST: MOCK_HOST, KEY_TOKEN: stored},
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+
+    schema = result["data_schema"].schema
+    assert set(schema) == fields
+    token_key = next(key for key in schema if key == KEY_TOKEN)
+    assert token_key.default is probatio.UNDEFINED
+
+
+@pytest.mark.parametrize(
+    ("user_input", "token"),
+    [
+        pytest.param({}, "stored-token-not-real", id="empty-keeps"),
+        pytest.param({KEY_TOKEN: "new-token-not-real"}, "new-token-not-real", id="new"),
+        pytest.param({CONF_REMOVE_TOKEN: True}, "", id="removed"),
+    ],
+)
+async def test_reconfigure_token(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_habitron_client: MagicMock,
+    mock_hub_mac: AsyncMock,
+    user_input: dict[str, object],
+    token: str,
+) -> None:
+    """An empty token keeps the stored one; only the checkbox deletes it."""
+    mock_hub_mac.return_value = MOCK_UID
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=MOCK_NAME,
+        unique_id=MOCK_UID,
+        data={CONF_HOST: MOCK_HOST, KEY_TOKEN: "stored-token-not-real"},
+    )
+    entry.add_to_hass(hass)
+
+    result = await entry.start_reconfigure_flow(hass)
+    with patch.object(hass.config_entries, "async_reload", return_value=True):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_HOST: "10.0.0.99", **user_input}
+        )
+
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {CONF_HOST: "10.0.0.99", KEY_TOKEN: token}
+
+
+@pytest.mark.parametrize(
     ("stored_id", "reported", "reason"),
     [
         pytest.param(MOCK_UID, MOCK_UID, "reconfigure_successful", id="same-hub"),
@@ -2557,38 +2566,6 @@ async def test_reconfigure_keeps_the_hub_identity(
         )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == reason
-
-
-@pytest.mark.parametrize(
-    ("reported", "expected_type", "expected_host"),
-    [
-        pytest.param(MOCK_UID, FlowResultType.CREATE_ENTRY, "10.0.0.99", id="same"),
-        pytest.param("112233445566", FlowResultType.ABORT, MOCK_HOST, id="other"),
-    ],
-)
-async def test_options_keep_the_hub_identity(
-    hass: HomeAssistant,
-    setup_homeassistant: None,
-    mock_habitron_client: MagicMock,
-    mock_hub_mac: AsyncMock,
-    reported: str,
-    expected_type: FlowResultType,
-    expected_host: str,
-) -> None:
-    """The options flow refuses an address that answers with another hub."""
-    mock_hub_mac.return_value = reported
-    entry = MockConfigEntry(
-        domain=DOMAIN, title=MOCK_NAME, unique_id=MOCK_UID, data=MOCK_CONFIG_DATA
-    )
-    entry.add_to_hass(hass)
-
-    result = await hass.config_entries.options.async_init(entry.entry_id)
-    with patch.object(hass.config_entries, "async_reload", return_value=True):
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"], user_input={CONF_HOST: "10.0.0.99", KEY_TOKEN: ""}
-        )
-    assert result["type"] is expected_type
-    assert entry.data[CONF_HOST] == expected_host
 
 
 async def test_reconfigure_signs_the_identity_probe(

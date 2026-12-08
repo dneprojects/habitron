@@ -65,6 +65,7 @@ class SwitchedLight(HabitronEntity, LightEntity):
     _module: Module
     _attr_color_mode = ColorMode.ONOFF
     _attr_supported_color_modes = {ColorMode.ONOFF}
+    _unnamed_key = "output"
 
     def __init__(
         self, output: Output, module: Module, coord: HbtnCoordinator, idx: int
@@ -72,11 +73,9 @@ class SwitchedLight(HabitronEntity, LightEntity):
         """Initialize an HbtnLight, pass coordinator to CoordinatorEntity."""
         super().__init__(coord, module, output, idx)
         self._output = output
-        if output.name.strip() == "":
-            self._attr_name = f"Out {output.nmbr + 1}"
+        self._name_from_bus(output.name, self._unnamed_key)
+        if not output.name.strip():
             self._attr_entity_registry_enabled_default = False
-        else:
-            self._attr_name = output.name
         self._attr_unique_id: str | None = f"{module.uid}_output_{output.nmbr}"
 
     @property
@@ -105,6 +104,7 @@ class DimmedOutput(SwitchedLight):
     _attr_color_mode = ColorMode.BRIGHTNESS
     _attr_supported_color_modes = {ColorMode.BRIGHTNESS}
     _attr_translation_key = "dimmed_output"
+    _unnamed_key = "dimmed_output"
 
     def __init__(
         self, output: Output, module: Module, coord: HbtnCoordinator, idx: int

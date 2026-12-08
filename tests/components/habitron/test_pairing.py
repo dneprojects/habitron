@@ -423,7 +423,7 @@ async def test_validate_input_signs_for_a_paired_entry(hass: HomeAssistant) -> N
     unsigned.assert_not_awaited()
 
 
-async def test_reconfigure_and_options_keep_the_pairing(
+async def test_reconfigure_keeps_the_pairing(
     hass: HomeAssistant,
     setup_homeassistant: None,
     mock_habitron_client: MagicMock,
@@ -431,7 +431,7 @@ async def test_reconfigure_and_options_keep_the_pairing(
     mock_ws_provider: MagicMock,
     mock_coordinator_refresh: AsyncMock,
 ) -> None:
-    """Both flows probe with the stored secret and keep it."""
+    """Reconfigure probes with the stored secret and keeps it."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id=MOCK_UID,
@@ -446,16 +446,10 @@ async def test_reconfigure_and_options_keep_the_pairing(
         patch("custom_components.habitron.config_flow.validate_input", new=validate),
         patch.object(hass.config_entries, "async_reload", return_value=True),
     ):
-        result = await hass.config_entries.options.async_init(entry.entry_id)
-        await hass.config_entries.options.async_configure(
-            result["flow_id"], user_input=new_input
-        )
-        await hass.async_block_till_done()
-        assert entry.data[KEY_PAIRING] == SECRET
         result = await entry.start_reconfigure_flow(hass)
         await hass.config_entries.flow.async_configure(
             result["flow_id"], user_input=new_input
         )
         await hass.async_block_till_done()
     assert entry.data[KEY_PAIRING] == SECRET
-    assert [c.args[2] for c in validate.await_args_list] == [bytes(range(32))] * 2
+    assert [c.args[2] for c in validate.await_args_list] == [bytes(range(32))]

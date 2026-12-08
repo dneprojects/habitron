@@ -95,9 +95,7 @@ class HbtnAnalogOutput(HabitronEntity, NumberEntity):
         """Initialize a Habitron analogue value, pass coordinator to base."""
         super().__init__(coord, module, output, idx)
         self._output = output
-        self._attr_name = (
-            output.name if output.name.strip() else f"Out {output.nmbr + 1}"
-        )
+        self._name_from_bus(output.name, "analog_output")
         self._attr_unique_id: str | None = f"{module.uid}_output_{output.nmbr}"
 
     @property

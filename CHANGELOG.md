@@ -3,6 +3,11 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.10b6
+- Beta. Changed: sensors, outputs, covers and SMS targets without a name on the bus get translated names, e.g. "Ausgang 3", "Strom Kanal 2", "Spannung 24V"; temperature, humidity and illuminance take Home Assistant's own name. Entity IDs and names set by the user stay.
+- Beta. Changed: host and token are changed with "Reconfigure" only; the options keep the SC Touch users. The token is hidden, an empty field keeps it, "Remove token" deletes it.
+- Beta. Changed: failed panel commands (announcement, media state, next/previous track) answer with a regular Home Assistant error.
+
 ## v3.4.10b5
 - Beta. Changed: the panel's battery and temperature sensors have translated names, e.g. "Akkustand" instead of "Battery Level".
 - Beta. Changed: the hub's log level selects are listed under configuration.

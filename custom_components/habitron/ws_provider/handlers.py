@@ -573,8 +573,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             _LOGGER.warning(
                 "Received call_announcement from %s with no message", stream_name
             )
-            connection.send_result(
-                msg["id"], {"success": False, "error": "No message provided"}
+            connection.send_error(
+                msg["id"], websocket_api.ERR_INVALID_FORMAT, "No message provided"
             )
             return
 
@@ -584,8 +584,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 "Received call_announcement for stream '%s', but no satellite entity is registered",
                 stream_name,
             )
-            connection.send_result(
-                msg["id"], {"success": False, "error": "Satellite not registered"}
+            connection.send_error(
+                msg["id"], websocket_api.ERR_NOT_FOUND, "Satellite not registered"
             )
             return
 
@@ -599,11 +599,9 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 message=message_text, preannounce=True
             )
             connection.send_result(msg["id"])
-        except HomeAssistantError:
+        except HomeAssistantError as err:
             _LOGGER.exception("Error processing call_announcement for %s", stream_name)
-            connection.send_result(
-                msg["id"], {"success": False, "error": "announcement_failed"}
-            )
+            connection.send_error(msg["id"], "announcement_failed", str(err))
 
     @websocket_api.websocket_command(
         {
@@ -632,8 +630,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 "Received media state update for unregistered player: %s",
                 stream_name,
             )
-            connection.send_result(
-                msg["id"], {"success": False, "error": "Player not registered"}
+            connection.send_error(
+                msg["id"], websocket_api.ERR_NOT_FOUND, "Player not registered"
             )
 
     @websocket_api.websocket_command(
@@ -648,18 +646,21 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             return
         provider, stream_name = client
 
-        success = False
-        if player := provider.media_players.get(stream_name):
-            _LOGGER.debug("Forwarding next_track command to player %s", player.name)
-            try:
-                await player.async_media_next_track()
-                success = True
-            except HomeAssistantError:
-                _LOGGER.exception(
-                    "Error calling async_media_next_track for %s", player.name
-                )
-
-        connection.send_result(msg["id"], {"success": success})
+        if not (player := provider.media_players.get(stream_name)):
+            connection.send_error(
+                msg["id"], websocket_api.ERR_NOT_FOUND, "Player not registered"
+            )
+            return
+        _LOGGER.debug("Forwarding next_track command to player %s", player.name)
+        try:
+            await player.async_media_next_track()
+        except HomeAssistantError as err:
+            _LOGGER.exception(
+                "Error calling async_media_next_track for %s", player.name
+            )
+            connection.send_error(msg["id"], "media_command_failed", str(err))
+            return
+        connection.send_result(msg["id"])
 
     @websocket_api.websocket_command(
         {probatio.Required("type"): "habitron/media_previous_track"}
@@ -673,18 +674,21 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             return
         provider, stream_name = client
 
-        success = False
-        if player := provider.media_players.get(stream_name):
-            _LOGGER.debug("Forwarding previous_track command to player %s", player.name)
-            try:
-                await player.async_media_previous_track()
-                success = True
-            except HomeAssistantError:
-                _LOGGER.exception(
-                    "Error calling async_media_previous_track for %s", player.name
-                )
-
-        connection.send_result(msg["id"], {"success": success})
+        if not (player := provider.media_players.get(stream_name)):
+            connection.send_error(
+                msg["id"], websocket_api.ERR_NOT_FOUND, "Player not registered"
+            )
+            return
+        _LOGGER.debug("Forwarding previous_track command to player %s", player.name)
+        try:
+            await player.async_media_previous_track()
+        except HomeAssistantError as err:
+            _LOGGER.exception(
+                "Error calling async_media_previous_track for %s", player.name
+            )
+            connection.send_error(msg["id"], "media_command_failed", str(err))
+            return
+        connection.send_result(msg["id"])
 
     @websocket_api.websocket_command(
         {

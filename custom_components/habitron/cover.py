@@ -89,7 +89,8 @@ class HbtnShutter(CoordinatorEntity[HbtnCoordinator], CoverEntity):
         self._cover: Cover = cover
         self._module: Module = module
         if cover.name.strip() == "":
-            self._attr_name = f"Out {cover.nmbr + 1}"
+            self._attr_translation_key = "cover"
+            self._attr_translation_placeholders = {"nmbr": str(cover.nmbr + 1)}
             self._attr_entity_registry_enabled_default = False
         else:
             self._attr_name = cover.name

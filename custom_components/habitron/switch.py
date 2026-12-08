@@ -102,9 +102,7 @@ class SwitchedOutput(HabitronEntity, SwitchEntity):
         """Initialize the output switch."""
         super().__init__(coordinator, module, output, idx)
         self._output = output
-        self._attr_name = (
-            output.name if output.name.strip() else f"Out {output.nmbr + 1}"
-        )
+        self._name_from_bus(output.name, "output")
         self._attr_unique_id = f"{module.uid}_output_{output.nmbr}"
 
     @property
