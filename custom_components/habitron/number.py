@@ -6,14 +6,8 @@ from homeassistant.components.number import NumberDeviceClass, NumberEntity, Num
 from homeassistant.const import PERCENTAGE, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import (
-    NewEntityAreas,
-    async_subscribe_member,
-    habitron_command,
-    hbtn_device_info,
-)
+from ._helpers import HabitronEntity, NewEntityAreas, habitron_command
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
@@ -48,10 +42,10 @@ async def async_setup_entry(
         async_add_entities(new_devices)
 
 
-class HbtnSetTemperature(CoordinatorEntity[HbtnCoordinator], NumberEntity):
+class HbtnSetTemperature(HabitronEntity, NumberEntity):
     """Representation of a settable temperature value."""
 
-    _attr_has_entity_name = True
+    _module: Module
     _attr_device_class = NumberDeviceClass.TEMPERATURE
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_native_max_value = 27.5
@@ -63,18 +57,10 @@ class HbtnSetTemperature(CoordinatorEntity[HbtnCoordinator], NumberEntity):
         self, setval: SetValue, module: Module, coord: HbtnCoordinator, idx: int
     ) -> None:
         """Initialize a Habitron set value, pass coordinator to CoordinatorEntity."""
-        super().__init__(coord, context=idx)
-        self.idx = idx
+        super().__init__(coord, module, setval, idx)
         self._setval = setval
-        self._module = module
         self._attr_name = setval.name
         self._attr_unique_id = f"{module.uid}_set_temperature_{setval.nmbr + 1}"
-        self._attr_device_info = hbtn_device_info(module.uid)
-
-    async def async_added_to_hass(self) -> None:
-        """Follow the pushed setpoint."""
-        await super().async_added_to_hass()
-        async_subscribe_member(self, self._setval, self.async_write_ha_state)
 
     @property
     def native_value(self) -> float:
@@ -92,10 +78,10 @@ class HbtnSetTemperature(CoordinatorEntity[HbtnCoordinator], NumberEntity):
         self._setval.notify()
 
 
-class HbtnAnalogOutput(CoordinatorEntity[HbtnCoordinator], NumberEntity):
+class HbtnAnalogOutput(HabitronEntity, NumberEntity):
     """Representation of an analogue output number."""
 
-    _attr_has_entity_name = True
+    _module: Module
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_native_max_value = 100.0
     _attr_native_min_value = 0.0
@@ -107,22 +93,12 @@ class HbtnAnalogOutput(CoordinatorEntity[HbtnCoordinator], NumberEntity):
         self, output: Dimmer, module: Module, coord: HbtnCoordinator, idx: int
     ) -> None:
         """Initialize a Habitron analogue value, pass coordinator to base."""
-        super().__init__(coord, context=idx)
-        self.idx: int = idx
+        super().__init__(coord, module, output, idx)
         self._output = output
-        self._module = module
         self._attr_name = (
             output.name if output.name.strip() else f"Out {output.nmbr + 1}"
         )
         self._attr_unique_id: str | None = f"{module.uid}_output_{output.nmbr}"
-        if output.type < 0:
-            self._attr_entity_registry_enabled_default = False
-        self._attr_device_info = hbtn_device_info(module.uid)
-
-    async def async_added_to_hass(self) -> None:
-        """Follow the pushed output level."""
-        await super().async_added_to_hass()
-        async_subscribe_member(self, self._output, self.async_write_ha_state)
 
     @property
     def native_value(self) -> float:

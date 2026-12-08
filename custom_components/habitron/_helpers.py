@@ -164,11 +164,13 @@ class HabitronEntity(CoordinatorEntity["HbtnCoordinator"]):
     """Base for Habitron entities bound to a single model member."""
 
     _attr_has_entity_name = True
+    # Members the bus does not push are only refreshed by the poll.
+    _follows_member = True
 
     def __init__(
         self,
         coordinator: HbtnCoordinator,
-        module: Module,
+        module: Module | Router,
         member: BusMember,
         idx: int,
     ) -> None:
@@ -177,7 +179,11 @@ class HabitronEntity(CoordinatorEntity["HbtnCoordinator"]):
         self.idx = idx
         self._module = module
         self._member = member
+        self._nmbr = member.nmbr
         self._attr_device_info = hbtn_device_info(module.uid)
+        if member.type < 0:
+            # Negative type marks a disabled bus member.
+            self._attr_entity_registry_enabled_default = False
 
     @property
     def client(self) -> HabitronClient:
@@ -185,14 +191,15 @@ class HabitronEntity(CoordinatorEntity["HbtnCoordinator"]):
         return self.coordinator.client
 
     async def async_added_to_hass(self) -> None:
-        """Subscribe to the member's change notifications (push updates)."""
+        """Follow the member's pushed changes."""
         await super().async_added_to_hass()
-        self._member.add_listener(self.async_write_ha_state)
+        if self._follows_member:
+            async_subscribe_member(self, self._member, self._handle_member_update)
 
-    async def async_will_remove_from_hass(self) -> None:
-        """Unsubscribe the member listener."""
-        self._member.remove_listener(self.async_write_ha_state)
-        await super().async_will_remove_from_hass()
+    @callback
+    def _handle_member_update(self) -> None:
+        """Take a pushed change like a poll result."""
+        self._handle_coordinator_update()
 
 
 def resolve_stored_message(

@@ -8,6 +8,13 @@ rationale and implementation detail for each release.
 
 Cleanup from the core review learnings.
 
+- `HabitronEntity` is the base of the member entities: binary sensors (inputs,
+  motion, rain, states), switched and colour lights, setpoint and analog output
+  numbers, events and switches. It sets device info, `_nmbr`, the context and
+  disables a member with negative type; it follows the member unless the class
+  sets `_follows_member = False` (polled inputs, motion, rain). Pushed changes go
+  through `_handle_member_update`, which the events override. Covers stay apart:
+  their negative type means reversed direction, not disabled.
 - No icons in code any more. Colour LED corners 1-4 have keys of their own
   (`color_corner_<n>`, `_named`) so `icons.json` gives each its arrow; other
   numbers keep `color_corner`. The LED switch icons are state icons of

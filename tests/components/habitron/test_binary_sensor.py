@@ -38,6 +38,40 @@ def _stub_write(entity) -> None:
     entity.async_write_ha_state = MagicMock()
 
 
+@pytest.mark.parametrize(
+    ("entity_class", "listeners"),
+    [
+        pytest.param(InputSwitch, 0, id="polled"),
+        pytest.param(InputSwitchPush, 1, id="pushed"),
+    ],
+)
+async def test_only_pushed_inputs_follow_their_member(
+    hass: HomeAssistant, entity_class: type[InputSwitch], listeners: int
+) -> None:
+    """A polled input waits for the poll; a pushed one follows its member."""
+    inp = Input(name="In 1", nmbr=0, type=1)
+    entity = entity_class(inp, _module(inputs=[inp]), MagicMock(), 0)
+    entity.hass = hass
+    with patch(
+        "homeassistant.helpers.update_coordinator."
+        "CoordinatorEntity.async_added_to_hass",
+        new=AsyncMock(),
+    ):
+        await entity.async_added_to_hass()
+    assert len(inp._listeners) == listeners
+
+
+@pytest.mark.parametrize(
+    ("member_type", "enabled"),
+    [pytest.param(1, True, id="enabled"), pytest.param(-1, False, id="disabled")],
+)
+def test_disabled_member_starts_disabled(member_type: int, enabled: bool) -> None:
+    """A negative bus type marks a member the user switched off."""
+    inp = Input(name="In 1", nmbr=0, type=member_type)
+    entity = InputSwitch(inp, _module(inputs=[inp]), MagicMock(), 0)
+    assert entity.entity_registry_enabled_default is enabled
+
+
 def test_translation_keys_set() -> None:
     """Every state-based binary sensor exposes the icon translation key."""
     assert class_attr(InputSwitch, "_attr_translation_key") == "input_switch"

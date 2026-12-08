@@ -15,7 +15,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import NewEntityAreas, async_subscribe_member, hbtn_device_info
+from ._helpers import HabitronEntity, NewEntityAreas, hbtn_device_info
 from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, SIGNAL_SATELLITE_LISTENING
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_BINARY_SENSORS, SeaBinarySensor, SeaConfigEntry
@@ -75,10 +75,11 @@ async def async_setup_entry(
         async_add_entities(new_devices)
 
 
-class HbtnBinSensor(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
+class HbtnBinSensor(HabitronEntity, BinarySensorEntity):
     """Representation of habitron switch input entities."""
 
-    _attr_has_entity_name = True
+    _module: Module
+    _follows_member = False
 
     def __init__(
         self,
@@ -88,19 +89,7 @@ class HbtnBinSensor(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
         idx: int,
     ) -> None:
         """Initialize an InputSwitch, pass coordinator to CoordinatorEntity."""
-        super().__init__(coord, context=idx)
-        self.idx: int = idx
-        self._sens_or_inpt: BusMember = sens_or_inpt
-        self._module: Module = module
-        self._nmbr: int = sens_or_inpt.nmbr
-        if sens_or_inpt.type < 0:
-            # Negative type marks a disabled bus member.
-            self._attr_entity_registry_enabled_default = False
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return information to link this entity with the correct device."""
-        return hbtn_device_info(self._module.uid)
+        super().__init__(coord, module, sens_or_inpt, idx)
 
 
 class InputSwitch(HbtnBinSensor):
@@ -129,10 +118,7 @@ class InputSwitch(HbtnBinSensor):
 class InputSwitchPush(InputSwitch):
     """Representation of habitron switch input entities for push update."""
 
-    async def async_added_to_hass(self) -> None:
-        """Run when this Entity has been added to HA."""
-        await super().async_added_to_hass()
-        async_subscribe_member(self, self._sens_or_inpt, self.async_write_ha_state)
+    _follows_member = True
 
 
 class MotionSensor(HbtnBinSensor):
@@ -161,10 +147,7 @@ class MotionSensor(HbtnBinSensor):
 class MotionSensorPush(MotionSensor):
     """Representation of habitron button switch input for push update."""
 
-    async def async_added_to_hass(self) -> None:
-        """Run when this Entity has been added to HA."""
-        await super().async_added_to_hass()
-        async_subscribe_member(self, self._sens_or_inpt, self.async_write_ha_state)
+    _follows_member = True
 
 
 class RainSensor(HbtnBinSensor):
@@ -190,10 +173,9 @@ class RainSensor(HbtnBinSensor):
         return self._module.sensors[self._nmbr].value == 74
 
 
-class HbtnState(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
+class HbtnState(HabitronEntity, BinarySensorEntity):
     """Representation of habitron state entities."""
 
-    _attr_has_entity_name = True
     _attr_translation_key = "hub_state"
 
     def __init__(
@@ -204,29 +186,13 @@ class HbtnState(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
         idx: int,
     ) -> None:
         """Initialize an Hbtnstate, pass coordinator to CoordinatorEntity."""
-        super().__init__(coord, context=idx)
-        self.idx: int = idx
+        super().__init__(coord, module, state, idx)
         self._state: Flag = state
-        self._module: Module | Router = module
-        self._nmb: int = state.nmbr
-        self._attr_unique_id: str = f"{self._module.uid}_state_{state.nmbr}"
+        self._attr_unique_id: str = f"{module.uid}_state_{state.nmbr}"
         self._attr_name: str = state.name
         if state.type == TYPE_DIAG:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
             self._attr_entity_registry_enabled_default = False
-        if state.type < 0:
-            # Negative type marks a disabled bus member.
-            self._attr_entity_registry_enabled_default = False
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return information to link this entity with the correct device."""
-        return hbtn_device_info(self._module.uid)
-
-    async def async_added_to_hass(self) -> None:
-        """Follow the state between module changes; each poll refreshes it."""
-        await super().async_added_to_hass()
-        async_subscribe_member(self, self._state, self.async_write_ha_state)
 
     @property
     def is_on(self) -> bool:

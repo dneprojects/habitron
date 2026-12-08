@@ -9,11 +9,9 @@ from homeassistant.components.event import (
 )
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import NewEntityAreas, async_subscribe_member, hbtn_device_info
+from ._helpers import HabitronEntity, NewEntityAreas
 from .const import EKEY_FINGER_EVENT_TYPES
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
@@ -71,8 +69,10 @@ async def async_setup_entry(
         async_add_entities(new_devices)
 
 
-class HbtnEvent(CoordinatorEntity[HbtnCoordinator], EventEntity):
+class HbtnEvent(HabitronEntity, EventEntity):
     """Base representation of a Habitron event entity."""
+
+    _module: Module
 
     _attr_translation_key = "hbtn_event"
 
@@ -80,29 +80,14 @@ class HbtnEvent(CoordinatorEntity[HbtnCoordinator], EventEntity):
         self, event_if: BusMember, module: Module, coord: HbtnCoordinator, idx: int
     ) -> None:
         """Initialize an HbtnEvent bound to a model member."""
-        super().__init__(coord, context=idx)
-        self.idx = idx
+        super().__init__(coord, module, event_if, idx)
         self._if = event_if
-        self._module = module
         self._attr_name = f"{event_if.name}"
-        self._nmbr = event_if.nmbr
         self._attr_unique_id = f"{module.uid}_event_{event_if.nmbr}"
-        if event_if.type < 0:
-            self._attr_entity_registry_enabled_default = False
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return information to link this entity with the correct device."""
-        return hbtn_device_info(self._module.uid)
 
     @callback
     def _handle_member_update(self) -> None:
         """React to a member change (overridden per event kind)."""
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to the member's change notifications."""
-        await super().async_added_to_hass()
-        async_subscribe_member(self, self._if, self._handle_member_update)
 
 
 class InputPressed(HbtnEvent):

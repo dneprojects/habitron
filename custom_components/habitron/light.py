@@ -13,13 +13,12 @@ from homeassistant.components.light import (
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import (
+    HabitronEntity,
     NewEntityAreas,
     async_subscribe_member,
     habitron_command,
-    hbtn_device_info,
 )
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
@@ -60,10 +59,10 @@ async def async_setup_entry(
         async_add_entities(new_devices)
 
 
-class SwitchedLight(CoordinatorEntity[HbtnCoordinator], LightEntity):
+class SwitchedLight(HabitronEntity, LightEntity):
     """Representation of a Habitron output as an on/off light."""
 
-    _attr_has_entity_name = True
+    _module: Module
     _attr_color_mode = ColorMode.ONOFF
     _attr_supported_color_modes = {ColorMode.ONOFF}
 
@@ -71,25 +70,14 @@ class SwitchedLight(CoordinatorEntity[HbtnCoordinator], LightEntity):
         self, output: Output, module: Module, coord: HbtnCoordinator, idx: int
     ) -> None:
         """Initialize an HbtnLight, pass coordinator to CoordinatorEntity."""
-        super().__init__(coord, context=idx)
-        self.idx: int = idx
+        super().__init__(coord, module, output, idx)
         self._output = output
-        self._module = module
         if output.name.strip() == "":
             self._attr_name = f"Out {output.nmbr + 1}"
             self._attr_entity_registry_enabled_default = False
         else:
             self._attr_name = output.name
-        if output.type < 0:
-            self._attr_entity_registry_enabled_default = False
-        self._nmbr: int = output.nmbr
         self._attr_unique_id: str | None = f"{module.uid}_output_{output.nmbr}"
-        self._attr_device_info = hbtn_device_info(module.uid)
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to the output's change notifications."""
-        await super().async_added_to_hass()
-        async_subscribe_member(self, self._output, self._handle_coordinator_update)
 
     @property
     def is_on(self) -> bool:
@@ -161,10 +149,10 @@ class DimmedOutput(SwitchedLight):
 _CORNERS = range(1, 5)
 
 
-class HbtnColorLight(CoordinatorEntity[HbtnCoordinator], LightEntity):
+class HbtnColorLight(HabitronEntity, LightEntity):
     """Representation of a Habitron RGB colour LED."""
 
-    _attr_has_entity_name = True
+    _module: Module
     _attr_color_mode = ColorMode.RGB
     _attr_supported_color_modes = {ColorMode.RGB}
 
@@ -172,11 +160,8 @@ class HbtnColorLight(CoordinatorEntity[HbtnCoordinator], LightEntity):
         self, led: ColorLed, module: Module, coord: HbtnCoordinator, idx: int
     ) -> None:
         """Initialize an HbtnLight, pass coordinator to CoordinatorEntity."""
-        super().__init__(coord, context=idx)
-        self.idx: int = idx
+        super().__init__(coord, module, led, idx)
         self._led = led
-        self._module = module
-        self._nmbr: int = led.nmbr
         key = "color_corner"
         placeholders = {"nmbr": str(led.nmbr)}
         if led.nmbr == 0 or led.nmbr in _CORNERS:
@@ -190,15 +175,7 @@ class HbtnColorLight(CoordinatorEntity[HbtnCoordinator], LightEntity):
         self._brightness: int = 255
         self._rgb_color: tuple[int, int, int] = (255, 255, 255)
         self._attr_unique_id: str | None = f"{module.uid}_rgb_led_{led.nmbr}"
-        self._attr_device_info = hbtn_device_info(module.uid)
-        if led.type < 0:
-            self._attr_entity_registry_enabled_default = False
         self._sync_color()
-
-    async def async_added_to_hass(self) -> None:
-        """Subscribe to the colour-LED's change notifications."""
-        await super().async_added_to_hass()
-        async_subscribe_member(self, self._led, self._handle_coordinator_update)
 
     @property
     def is_on(self) -> bool | None:

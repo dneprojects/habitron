@@ -94,19 +94,18 @@ async def async_setup_entry(
 class SwitchedOutput(HabitronEntity, SwitchEntity):
     """Representation of a Habitron relay output as a switch."""
 
+    _module: Module
+
     def __init__(
         self, coordinator: HbtnCoordinator, module: Module, output: Output, idx: int
     ) -> None:
         """Initialize the output switch."""
         super().__init__(coordinator, module, output, idx)
         self._output = output
-        self._nmbr = output.nmbr
         self._attr_name = (
             output.name if output.name.strip() else f"Out {output.nmbr + 1}"
         )
         self._attr_unique_id = f"{module.uid}_output_{output.nmbr}"
-        if output.type < 0:
-            self._attr_entity_registry_enabled_default = False
 
     @property
     def is_on(self) -> bool:
@@ -127,6 +126,8 @@ class SwitchedOutput(HabitronEntity, SwitchEntity):
 class SwitchedLed(HabitronEntity, SwitchEntity):
     """Representation of a Habitron module background LED as a switch."""
 
+    _module: Module
+
     _attr_device_class = SwitchDeviceClass.SWITCH
 
     def __init__(
@@ -135,7 +136,6 @@ class SwitchedLed(HabitronEntity, SwitchEntity):
         """Initialize the LED switch."""
         super().__init__(coordinator, module, led, idx)
         self._led = led
-        self._nmbr = led.nmbr
         key = "led_white" if led.nmbr == 0 else "led_red"
         placeholders = {} if led.nmbr == 0 else {"nmbr": str(led.nmbr)}
         if led.name.strip():
