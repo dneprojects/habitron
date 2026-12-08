@@ -45,9 +45,9 @@ async def async_setup_entry(
 
     if new_devices:
         async_add_entities(new_devices)
-        _LOGGER.info("Added %d Habitron WebRTC camera(s)", len(new_devices))
+        _LOGGER.debug("Added %d Habitron WebRTC camera(s)", len(new_devices))
     else:
-        _LOGGER.info("No Habitron Smart Controller Touch modules found")
+        _LOGGER.debug("No Habitron Smart Controller Touch modules found")
 
 
 class HbtnCam(HbtnPanelEntity, Camera):
@@ -82,7 +82,7 @@ class HbtnCam(HbtnPanelEntity, Camera):
     ) -> bytes | None:
         """Return bytes of camera image."""
         if not self._attr_is_on:
-            _LOGGER.info("Camera is off, cannot fetch image")
+            _LOGGER.debug("Camera is off, cannot fetch image")
             return None
 
         _LOGGER.debug(
@@ -94,13 +94,13 @@ class HbtnCam(HbtnPanelEntity, Camera):
         """Turn on the camera."""
         self._attr_is_on = True
         self.async_write_ha_state()
-        _LOGGER.info("Camera turned on: %s", self.entity_id)
+        _LOGGER.debug("Camera turned on: %s", self.entity_id)
 
     async def async_turn_off(self) -> None:
         """Turn off the camera."""
         self._attr_is_on = False
         self.async_write_ha_state()
-        _LOGGER.info("Camera turned off: %s", self.entity_id)
+        _LOGGER.debug("Camera turned off: %s", self.entity_id)
 
     async def async_handle_async_webrtc_offer(
         self, offer_sdp: str, session_id: str, send_message: WebRTCSendMessage

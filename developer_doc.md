@@ -4,6 +4,23 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.10b5
+
+Cleanup from the core review learnings.
+
+- Dead code removed: `HbtnCoordinator.rtr_id`, `previous_devices`, `config`,
+  `manufacturer`, `online` (also in diagnostics), `async_update`,
+  `get_version`; `RESTART_RTR`, `FILE_MOD_NMBR`, `_MOD_FILE_SCHEMA`; the
+  `system_health_info` import in `__init__`; `SCTouchAppUpdate.release_notes`
+  (RELEASE_NOTES is not a supported feature).
+- Narrow excepts: next/previous track and the media browse catch
+  `HomeAssistantError`; the try/except around plain attribute assignments in
+  `update_from_client` is gone.
+- Routine info logs are debug now (media player, camera, provider, satellite,
+  handlers, hub ip and mode, app update creation).
+- `handlers.py`: comments that restated the code removed, wrong docstrings
+  fixed. quality_scale.yaml justifications updated.
+
 ## v3.4.10b4
 
 Fixes from a review against the core PR #174185 review comments.

@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.10b5
+- Beta. Changed: routine panel, media and camera messages log at debug level instead of info.
+
 ## v3.4.10b4
 - Beta. Fixed: the climate entity of a Smart Controller Mini no longer shows air quality as humidity.
 - Beta. Fixed: English texts were missing for module health, and several setup texts showed raw `[%key:…]` references.

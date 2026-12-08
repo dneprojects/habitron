@@ -27,7 +27,6 @@ from .health import async_remove_module_issues, async_setup_module_health_issues
 from .pairing import async_clear_refused, async_remove_issues
 from .sea import SeaConfigEntry, async_setup_sea_entry, async_unload_sea_entry
 from .services import async_setup_services
-from .system_health import system_health_info  # noqa: F401
 from .ws_provider import HabitronWebRTCProvider
 from .ws_provider.binding import async_remove_bindings
 

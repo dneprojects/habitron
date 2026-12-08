@@ -386,7 +386,7 @@ async def test_extract_metadata_browse_exception_logged_and_continued() -> None:
     player = _make_player()
     with patch(
         "custom_components.habitron.media_player.media_source.async_browse_media",
-        new=AsyncMock(side_effect=RuntimeError("boom")),
+        new=AsyncMock(side_effect=HomeAssistantError("boom")),
     ):
         out = await player._extract_metadata("media-source://library/x", {})
     assert out["title"] == "Unknown Title"
@@ -830,18 +830,6 @@ def test_update_from_client_syncs_attributes() -> None:
     assert player._attr_volume_level == 0.4
     assert player._attr_is_volume_muted is True
     assert player._attr_media_title == "Title"
-
-
-def test_update_from_client_handles_attribute_exception() -> None:
-    """A broken attribute dict is logged but not re-raised."""
-    player = _make_player()
-    player.async_write_ha_state = MagicMock()
-
-    class BadAttrs:
-        def __contains__(self, _key):
-            raise RuntimeError("bad")
-
-    player.update_from_client("idle", BadAttrs())
 
 
 # ---------- async_setup_entry ----------

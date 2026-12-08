@@ -91,7 +91,6 @@ async def async_get_config_entry_diagnostics(
             "type": coordinator.smhub_type,
             "host": coordinator.host,
             "addon_slug": coordinator.addon_slug,
-            "online": coordinator.online,
         },
         "router": {
             "uid": router.uid,

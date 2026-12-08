@@ -17,7 +17,6 @@ KEY_TOKEN: Final = "websock_token"
 KEY_PAIRING: Final = "pairing_secret"
 
 SCAN_INTERVAL: Final = timedelta(seconds=10)
-RESTART_RTR = 0
 RESTART_ALL = 0xFF
 HUB_UID = "hub_uid"
 ROUTER_NMBR = "rtr_nmbr"
@@ -29,7 +28,6 @@ EVNT_ARG3 = "evnt_arg3"
 EVNT_ARG4 = "evnt_arg4"
 EVNT_ARG5 = "evnt_arg5"
 RESTART_KEY_NMBR = "mod_nmbr"
-FILE_MOD_NMBR = "mod_nmbr"
 
 # A config entry of this type is the Smart Energy Agent add-on, not a SmartHub.
 CONF_ENTRY_TYPE: Final = "entry_type"

@@ -64,14 +64,7 @@ def _snapshot_failed() -> HomeAssistantError:
 
 @callback
 def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
-    """Register every Habitron WebSocket command handler on ``hass``.
-
-    The decorator chain ``@websocket_command(...) @async_response`` is what
-    registers the command name against the inner function; the surrounding
-    ``register_handlers`` call is what actually attaches the handlers to
-    ``hass.data``.
-    """
-    _LOGGER.info("Registering all Habitron WebSocket command handlers")
+    """Register every Habitron WebSocket command handler on ``hass``."""
     # Streams already warned about, so a retrying panel does not flood the log.
     unknown_streams: set[str] = set()
 
@@ -125,15 +118,13 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         # A reconnect may already have replaced this connection.
         if provider.active_ws_connections.get(stream_name) is not connection:
             return
-        _LOGGER.info("Client for stream '%s' disconnected", stream_name)
+        _LOGGER.debug("Client for stream '%s' disconnected", stream_name)
         provider.async_set_connection(stream_name, None)
 
-        # Cancel any ongoing voice pipeline for this client
         if pipeline_data := provider.voice_pipelines.pop(stream_name, None):
             if not pipeline_data["task"].done():
                 pipeline_data["task"].cancel()
 
-        # Clean up any related WebRTC futures and state
         sessions_to_delete = [
             s for s, sn in provider.session_to_stream_map.items() if sn == stream_name
         ]
@@ -145,7 +136,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             provider.session_to_stream_map.pop(session_id, None)
             provider.pending_candidates.pop(session_id, None)
 
-    # --- WebSocket Command Handlers ---
     @websocket_api.websocket_command(
         {
             probatio.Required("type"): "habitron/voice_pipeline_status",
@@ -156,23 +146,21 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
     async def handle_voice_pipeline_status(
         hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
     ) -> None:
-        """Handle request from client to start the voice pipeline."""
+        """Switch voice recognition of the panel on or off."""
         if not (client := _client_or_send_error(connection, msg)):
             return
         provider, stream_name = client
 
-        # Ignore if pipeline already running for this client
         if stream_name in provider.voice_pipelines:
             _LOGGER.debug(
                 "Ignoring voice_pipeline_status for %s (already running)",
                 stream_name,
             )
-            # Still send a result so the client isn't waiting indefinitely
             connection.send_result(msg["id"])
             return
 
-        disabled = msg["disabled"]  # Get the disabled status
-        _LOGGER.info(
+        disabled = msg["disabled"]
+        _LOGGER.debug(
             "Received voice_pipeline_status for %s: disabled=%s",
             stream_name,
             disabled,
@@ -211,20 +199,15 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         ):
             previous["playback_event"].set()
             del provider.voice_pipelines[stream_name]
-        # Ignore if pipeline already running for this client
         if stream_name in provider.voice_pipelines:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "Ignoring voice_pipeline_start for %s: a run is still in progress",
                 stream_name,
             )
-            # Still send a result so the client isn't waiting indefinitely
             connection.send_result(msg["id"])
             return
 
-        # Prepare per-pipeline state and start the task atomically:
-        # we want voice_pipelines[stream_name] to be visible to the
-        # first ``handle_voice_audio_chunk`` call, even if it arrives
-        # before the task body runs.
+        # Stored with the task, so the first audio chunk finds the queue.
         context = connection.context(msg)
         audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue(AUDIO_QUEUE_SIZE)
         playback_finished_event = asyncio.Event()
@@ -244,7 +227,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             "task": task,
             "playback_event": playback_finished_event,
         }
-        # Send result back to client immediately to confirm start request received
         connection.send_result(msg["id"])
 
     @websocket_api.websocket_command(
@@ -262,12 +244,9 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             return
         provider, stream_name = client
 
-        # Find the running pipeline and its audio queue
         if not (pipeline_data := provider.voice_pipelines.get(stream_name)):
-            # _LOGGER.warning("Received audio chunk for inactive pipeline: %s", stream_name)
             return  # Ignore chunks if pipeline isn't running
 
-        # Put the decoded audio data into the queue
         if queue := pipeline_data.get("queue"):
             try:
                 queue.put_nowait(base64.b64decode(msg["payload"]))
@@ -293,13 +272,11 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             return
         provider, stream_name = client
 
-        _LOGGER.info("Client forced voice pipeline abort for %s", stream_name)
-        # Cancel task if running
+        _LOGGER.debug("Client forced voice pipeline abort for %s", stream_name)
         if pipeline_data := provider.voice_pipelines.pop(stream_name, None):
             if not pipeline_data["task"].done():
                 pipeline_data["task"].cancel()
 
-        # Reset satellite state to IDLE
         if satellite := provider.assist_satellites.get(stream_name):
             satellite.set_idle()
 
@@ -325,7 +302,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             connection.send_result(msg["id"])  # Still acknowledge
             return
 
-        # Put None into the queue to signal the end of the audio stream
         if queue := pipeline_data.get("queue"):
             _LOGGER.debug(
                 "Received end signal, putting None in audio queue for %s",
@@ -349,7 +325,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             return
         provider, stream_name = client
 
-        # Find the running pipeline and trigger its wait event
         if pipeline_data := provider.voice_pipelines.get(stream_name):
             if event := pipeline_data.get("playback_event"):
                 _LOGGER.debug(
@@ -438,9 +413,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             ):
                 other.async_set_connection(stream_name, None)
         if client_version != "unknown":
-            # Only a version the client actually names is worth keeping: a
-            # re-registration that omits it must not wipe what an earlier one
-            # reported.
+            # A re-registration without a version keeps the reported one.
             module.client_version = client_version
         if existing_conn := provider.active_ws_connections.get(stream_name):
             if existing_conn != connection:
@@ -451,12 +424,11 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         provider.async_set_connection(stream_name, connection)
         if "wake_words" in msg:
             provider.async_set_wake_words(stream_name, msg)
-        # Register disconnect handler
         connection.subscriptions[msg["id"]] = lambda: _async_on_ws_disconnect(
             provider, stream_name, connection
         )
         connection.send_result(msg["id"])  # Acknowledge registration
-        _LOGGER.info(
+        _LOGGER.debug(
             "Client registered stream '%s', app version %s",
             stream_name,
             client_version,
@@ -480,7 +452,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         provider, _ = client
 
         session_id = msg["session_id"]
-        # Find the corresponding future and set the result
         if (fut := provider.webrtc_futures.get(session_id)) and not fut.done():
             _LOGGER.debug("Received WebRTC answer for session %s", session_id)
             if (sdp := msg["sdp"]) is None:
@@ -524,13 +495,11 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         )
         candidate = WebRTCCandidate(candidate=candidate_init)
 
-        # If the HA-side send_message callback is ready, send immediately
         if send_message:
             _LOGGER.debug(
                 "Forwarding WebRTC candidate for session %s to HA", session_id
             )
             send_message(candidate)
-        # Otherwise, store it temporarily until the answer is processed
         elif session_id in provider.session_to_stream_map:
             _LOGGER.debug("Queueing WebRTC candidate for session %s", session_id)
             provider.pending_candidates.setdefault(session_id, []).append(candidate)
@@ -554,12 +523,10 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         provider, _ = client
 
         request_id = msg["request_id"]
-        # Find the corresponding future
         if (data := provider.snapshot_futures.get(request_id)) and not data[
             "future"
         ].done():
             if error_msg := msg.get("error"):
-                # Set exception if client reported an error
                 _LOGGER.error(
                     "Snapshot request %s failed on client: %s",
                     request_id,
@@ -567,7 +534,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 )
                 data["future"].set_exception(_snapshot_failed())
             elif "data" in msg:
-                # Decode base64 data and set result
                 try:
                     snapshot_data = base64.b64decode(msg["data"])
                     _LOGGER.debug(
@@ -584,7 +550,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                     )
                     data["future"].set_exception(_snapshot_failed())
             else:
-                # No data and no error - treat as failure
                 _LOGGER.error(
                     "Snapshot result for request %s missing data and error",
                     request_id,
@@ -612,10 +577,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             return
         provider, stream_name = client
 
-        # Extract the message text from the payload
         message_text = msg.get("message")
         if not message_text:
-            # Handle missing message text
             _LOGGER.warning(
                 "Received call_announcement from %s with no message", stream_name
             )
@@ -624,10 +587,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             )
             return
 
-        # Find the corresponding satellite entity for this stream
         satellite = provider.assist_satellites.get(stream_name)
         if not satellite:
-            # Handle missing satellite entity
             _LOGGER.warning(
                 "Received call_announcement for stream '%s', but no satellite entity is registered",
                 stream_name,
@@ -637,19 +598,15 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             )
             return
 
-        # Call the satellite's internal announce method to trigger TTS
         try:
             _LOGGER.debug(
                 "Triggering internal announcement for %s: '%s'",
                 stream_name,
                 message_text,
             )
-            # This helper method generates the TTS audio and then calls
-            # satellite.async_announce() to send the media URL to the client.
             await satellite.async_internal_announce(
                 message=message_text, preannounce=True
             )
-            # Send success result to the client
             connection.send_result(msg["id"])
         except HomeAssistantError:
             _LOGGER.exception("Error processing call_announcement for %s", stream_name)
@@ -673,7 +630,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             return
         provider, stream_name = client
 
-        # Find the corresponding media player entity and update its state
         if player := provider.media_players.get(stream_name):
             _LOGGER.debug(
                 "Updating state for %s from client: %s", player.name, msg["state"]
@@ -707,7 +663,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             try:
                 await player.async_media_next_track()
                 success = True
-            except Exception:
+            except HomeAssistantError:
                 _LOGGER.exception(
                     "Error calling async_media_next_track for %s", player.name
                 )
@@ -732,7 +688,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             try:
                 await player.async_media_previous_track()
                 success = True
-            except Exception:
+            except HomeAssistantError:
                 _LOGGER.exception(
                     "Error calling async_media_previous_track for %s", player.name
                 )
@@ -759,10 +715,7 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
 
         module = provider.module_by_stream(stream_name)
         if module and (fw_version := payload.get("version")):
-            # Only the reports that carry a version update it. The regular
-            # battery/temperature reports do not, and defaulting here used to
-            # overwrite the version the client gave at registration -- which is
-            # what left the app update entity sitting on "0.0.0".
+            # Battery and temperature reports name no version; keep the known one.
             module.client_version = fw_version
             async_dispatcher_send(hass, SIGNAL_CLIENT_CHANGED.format(stream_name))
 
@@ -838,7 +791,6 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             return
         connection.send_result(msg["id"])
 
-    # --- REGISTRATION OF ALL HANDLERS ---
     websocket_api.async_register_command(hass, handle_register_stream)
     websocket_api.async_register_command(hass, handle_webrtc_answer)
     websocket_api.async_register_command(hass, handle_webrtc_candidate)

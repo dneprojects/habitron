@@ -77,7 +77,7 @@ async def async_setup_entry(
         new_devices.append(HbtnModuleUpdate(hbt_module, fw_coord, len(new_devices)))
 
         if hbt_module.typ == b"\x01\x04":
-            _LOGGER.info("Creating SCTouchAppUpdate for %s", hbt_module.uid)
+            _LOGGER.debug("Creating SCTouchAppUpdate for %s", hbt_module.uid)
             new_devices.append(SCTouchAppUpdate(hbt_module, coordinator))
 
     if any(isinstance(dev, SCTouchAppUpdate) for dev in new_devices):
@@ -417,10 +417,6 @@ class SCTouchAppUpdate(UpdateEntity):
         await provider.async_send_json_message(
             stream_name, {"type": "habitron/update_available", "payload": payload}
         )
-
-    def release_notes(self) -> str | None:
-        """Return release notes."""
-        return f"Latest APK version: {self._attr_latest_version}"
 
 
 class HbtnModuleUpdate(CoordinatorEntity[HbtnFirmwareCoordinator], UpdateEntity):

@@ -167,7 +167,7 @@ class HabitronWebRTCProvider:
     def register_media_player(self, player: HbtnMediaPlayer) -> None:
         """Allow media player entities to register themselves with the provider."""
         self.media_players[player.stream_name] = player
-        _LOGGER.info("Media player registered for stream: %s", player.stream_name)
+        _LOGGER.debug("Media player registered for stream: %s", player.stream_name)
 
     @callback
     def unregister_media_player(self, player: HbtnMediaPlayer) -> None:
@@ -227,7 +227,7 @@ class HabitronWebRTCProvider:
             payload["new_ip"] = new_ip
         ws_connection.send_message(payload)
 
-        _LOGGER.info("Sent %s command to client %s", command, stream_id)
+        _LOGGER.debug("Sent %s command to client %s", command, stream_id)
         return True
 
     async def async_handle_async_webrtc_offer(
@@ -238,7 +238,7 @@ class HabitronWebRTCProvider:
         send_message: WebRTCSendMessage,
     ) -> None:
         """Handle an incoming WebRTC offer from Home Assistant."""
-        _LOGGER.info("Received WebRTC offer for session: %s", session_id)
+        _LOGGER.debug("Received WebRTC offer for session: %s", session_id)
         stream_source = await camera.stream_source()
         if not stream_source:
             raise HomeAssistantError(

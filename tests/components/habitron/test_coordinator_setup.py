@@ -72,7 +72,6 @@ def test_init_starts_with_empty_models(
     registry would be an identity two hubs could share.
     """
     assert coordinator_stub.uid == ""
-    assert coordinator_stub.online is True
     assert coordinator_stub.router is not None
     assert coordinator_stub.router.modules == []
     assert coordinator_stub.addon_slug == ""
@@ -270,18 +269,6 @@ async def test_update_hands_the_hub_to_the_library(
     )
 
 
-async def test_async_update_delegates_to_update(
-    coordinator_stub: HbtnCoordinator,
-) -> None:
-    """async_update is a thin awaiter around update() directly."""
-    with patch(
-        "custom_components.habitron.coordinator.async_refresh_hub", new=AsyncMock()
-    ) as refresh:
-        await coordinator_stub.async_update()
-
-    refresh.assert_awaited_once()
-
-
 async def test_async_close_releases_the_client(
     coordinator_stub: HbtnCoordinator,
 ) -> None:
@@ -292,28 +279,6 @@ async def test_async_close_releases_the_client(
     # Idempotent: a second unload must not explode on the dropped reference.
     await coordinator_stub.async_close()
     client.close.assert_awaited_once()
-
-
-async def test_get_version_strips_smartip_prefix(
-    coordinator_stub: HbtnCoordinator,
-) -> None:
-    """``get_version`` strips the leading SmartIP marker from the reply."""
-    # ``get_version`` returns ver_string[9:] when the SmartIP prefix is
-    # present — so the version payload sits at byte index 9.
-    coordinator_stub.client.get_smhub_version = AsyncMock(
-        return_value=b"SmartIP\x00\x001.2.3.4"
-    )
-    ver = await coordinator_stub.get_version()
-    assert ver == "1.2.3.4"
-
-
-async def test_get_version_returns_zero_default_when_marker_missing(
-    coordinator_stub: HbtnCoordinator,
-) -> None:
-    """If the SmartIP marker is missing, ``get_version`` falls back to 0.0.0."""
-    coordinator_stub.client.get_smhub_version = AsyncMock(return_value=b"garbled")
-    ver = await coordinator_stub.get_version()
-    assert ver == "0.0.0"
 
 
 async def test_restart_forwards_to_comm(coordinator_stub: HbtnCoordinator) -> None:

@@ -90,7 +90,7 @@ async def async_setup_entry(
 
     if new_devices:
         async_add_entities(new_devices)
-        _LOGGER.info("Added %d Habitron assist satellite(s)", len(new_devices))
+        _LOGGER.debug("Added %d Habitron assist satellite(s)", len(new_devices))
 
 
 class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
@@ -279,7 +279,7 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
     def resolve_question(self, question: asyncio.Future[str | None] | None) -> None:
         """End a question that got no reply, so the action returns."""
         if question is not None and not question.done():
-            _LOGGER.info("No reply to the question on panel %s", self._stream_name)
+            _LOGGER.debug("No reply to the question on panel %s", self._stream_name)
             question.set_result(None)
 
     @callback

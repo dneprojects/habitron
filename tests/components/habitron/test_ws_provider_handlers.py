@@ -1166,7 +1166,7 @@ async def test_media_next_track_player_exception_returns_failure() -> None:
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
     player = MagicMock()
-    player.async_media_next_track = AsyncMock(side_effect=RuntimeError("boom"))
+    player.async_media_next_track = AsyncMock(side_effect=HomeAssistantError("boom"))
     provider.media_players["touch_1"] = player
     await handlers["media_next_track"](
         provider.hass,
@@ -1218,7 +1218,7 @@ async def test_media_previous_track_player_exception_returns_failure() -> None:
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
     player = MagicMock()
-    player.async_media_previous_track = AsyncMock(side_effect=RuntimeError("x"))
+    player.async_media_previous_track = AsyncMock(side_effect=HomeAssistantError("x"))
     provider.media_players["touch_1"] = player
     await handlers["media_previous_track"](
         provider.hass,

@@ -31,7 +31,6 @@ from .const import (
     EVNT_ARG4,
     EVNT_ARG5,
     EVNT_TYPE,
-    FILE_MOD_NMBR,
     HUB_UID,
     KEY_TOKEN,
     MOD_NMBR,
@@ -61,14 +60,6 @@ _MOD_RESTART_SCHEMA = probatio.Schema(
         # A module address 1..64, or RESTART_ALL for every module.
         probatio.Optional(RESTART_KEY_NMBR, default=RESTART_ALL): probatio.Any(
             probatio.All(int, probatio.Range(min=1, max=64)), RESTART_ALL
-        ),
-    }
-)
-_MOD_FILE_SCHEMA = probatio.Schema(
-    {
-        probatio.Optional(ATTR_DEVICE_ID): str,
-        probatio.Required(FILE_MOD_NMBR, default=1): probatio.All(
-            int, probatio.Range(min=1, max=64)
         ),
     }
 )

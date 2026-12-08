@@ -79,7 +79,7 @@ async def async_setup_entry(
 
     if new_devices:
         async_add_entities(new_devices)
-        _LOGGER.info("Added %d Habitron media player(s)", len(new_devices))
+        _LOGGER.debug("Added %d Habitron media player(s)", len(new_devices))
 
 
 class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
@@ -123,7 +123,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         """Run when entity is about to be added to hass."""
         await super().async_added_to_hass()
         self._provider.register_media_player(self)
-        _LOGGER.info("Habitron media player %s added", self.entity_id)
+        _LOGGER.debug("Habitron media player %s added", self.entity_id)
 
         last_state = await self.async_get_last_state()
         if last_state is not None:
@@ -177,7 +177,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         **kwargs: Any,
     ) -> None:
         """Handle play_media service call (populates internal queue)."""
-        _LOGGER.info(
+        _LOGGER.debug(
             "[%s] play_media received: media_id=%s, enqueue_mode=%s",
             self.entity_id,
             media_id,
@@ -355,7 +355,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
                 if browse_result and browse_result.thumbnail:
                     artwork_url = browse_result.thumbnail
 
-                _LOGGER.info(
+                _LOGGER.debug(
                     "[%s] Metadata found via browse: Title=%s, Artist=%s, Artwork=%s",
                     self.entity_id,
                     title,
@@ -363,7 +363,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
                     artwork_url,
                 )
 
-            except Exception as e:  # noqa: BLE001
+            except HomeAssistantError as e:
                 _LOGGER.warning(
                     "[%s] Failed to fetch rich metadata via media_source browse: %s",
                     self.entity_id,
@@ -381,7 +381,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
 
     async def _send_item_to_client(self, item: QueueItem) -> None:
         """Sends a single item to the client for playback."""
-        _LOGGER.info(
+        _LOGGER.debug(
             "[%s] Sending play_media to client: %s (Mode: %s)",
             self.entity_id,
             item.metadata.get("title"),
@@ -414,7 +414,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         """Plays the next item from the internal queue."""
 
         if not self._queue:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "[%s] Internal queue is empty. Setting state to IDLE", self.entity_id
             )
             self._attr_state = MediaPlayerState.IDLE
@@ -467,7 +467,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
                 ) from err
 
             url = resolved_media.url
-            _LOGGER.info("[%s] Resolved media_source URL to: %s", self.entity_id, url)
+            _LOGGER.debug("[%s] Resolved media_source URL to: %s", self.entity_id, url)
 
             return self._to_absolute_url(url)
 
@@ -538,11 +538,11 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             return
 
         if self._queue:
-            _LOGGER.info("[%s] Playing next item from internal queue", self.entity_id)
+            _LOGGER.debug("[%s] Playing next item from internal queue", self.entity_id)
             await self._play_next_item_in_queue()
 
         else:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "[%s] Internal queue empty. Delegating next_track to Music Assistant",
                 self.entity_id,
             )
@@ -573,7 +573,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             return
 
         if self._history:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "[%s] Playing previous item from internal history", self.entity_id
             )
             if self._current_item:
@@ -583,7 +583,7 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
             await self._send_item_to_client(self._current_item)
 
         else:
-            _LOGGER.info(
+            _LOGGER.debug(
                 "[%s] Internal history empty. Delegating previous_track to Music Assistant",
                 self.entity_id,
             )
@@ -698,21 +698,16 @@ class HbtnMediaPlayer(HbtnPanelEntity, MediaPlayerEntity, RestoreEntity):
         else:
             self._attr_state = new_state
 
-        try:
-            if attributes:
-                if "volume_level" in attributes:
-                    self._attr_volume_level = attributes["volume_level"]
-                if "is_volume_muted" in attributes:
-                    self._attr_is_volume_muted = attributes["is_volume_muted"]
-
-                # ICY metadata of a stream
-                if "media_title" in attributes:
-                    self._attr_media_title = attributes.get("media_title")
-                    self._attr_media_artist = attributes.get("media_artist")
-                    self._attr_media_image_url = attributes.get("entity_picture")
-
-        except Exception as e:  # noqa: BLE001
-            _LOGGER.error("Error updating attributes from client: %s", e)
+        if attributes:
+            if "volume_level" in attributes:
+                self._attr_volume_level = attributes["volume_level"]
+            if "is_volume_muted" in attributes:
+                self._attr_is_volume_muted = attributes["is_volume_muted"]
+            # ICY metadata of a stream
+            if "media_title" in attributes:
+                self._attr_media_title = attributes.get("media_title")
+                self._attr_media_artist = attributes.get("media_artist")
+                self._attr_media_image_url = attributes.get("entity_picture")
 
         self.async_write_ha_state()
 

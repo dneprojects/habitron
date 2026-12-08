@@ -175,7 +175,6 @@ def test_sctouch_app_update_defaults() -> None:
     entity = SCTouchAppUpdate(module, _hub_coord())
     assert entity.unique_id == "MOD-T_app_update"
     assert entity.installed_version is None
-    assert "Latest APK version" in (entity.release_notes() or "")
 
 
 async def test_sctouch_app_install_without_version_raises() -> None:

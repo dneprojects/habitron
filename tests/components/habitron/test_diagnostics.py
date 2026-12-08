@@ -51,7 +51,6 @@ def _coordinator(router: Router) -> MagicMock:
     coordinator.smhub_version = MOCK_VERSION
     coordinator.host = MOCK_HOST
     coordinator.addon_slug = ""
-    coordinator.online = True
     coordinator.router = router
     return coordinator
 

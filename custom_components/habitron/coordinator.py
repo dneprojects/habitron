@@ -153,8 +153,6 @@ class HbtnData:
 class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
     """Habitron coordinator owning the connection, the hub and the bus model."""
 
-    manufacturer = MANUFACTURER
-
     def __init__(self, hass: HomeAssistant, entry: HabitronConfigEntry) -> None:
         """Initialize Habitron update coordinator."""
         super().__init__(
@@ -166,7 +164,6 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             always_update=False,
         )
         self.entry = entry
-        self.config = entry
 
         # Empty until ``async_setup`` builds them, so nothing guards for None.
         self.hub = SmartHub()
@@ -188,7 +185,6 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         # The hub signs in with a pairing secret (from its info).
         self.hub_pairs: bool = False
 
-        self.online: bool = True
         self.base_url: str = ""
         self.ws_provider: HabitronWebRTCProvider | None = None
 
@@ -202,9 +198,6 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         self._stream_crc: dict[str, int] = {}
 
         self._hbtn_version = "0.0.0"
-
-        self.rtr_id = 1
-        self.previous_devices: set[str] = set()
 
     @property
     def client(self) -> HabitronClient:
@@ -300,7 +293,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         self._network_ip = await network.async_get_source_ip(
             self.hass, target_ip=self._host
         )
-        _LOGGER.info("Resolved network ip: %s", self._network_ip)
+        _LOGGER.debug("Resolved network ip: %s", self._network_ip)
         self._client = HabitronClient(
             self._host, _BUS_PORT, secret=entry_secret(self.entry)
         )
@@ -488,21 +481,11 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         else:
             self.host_readings_ok = True
 
-    async def async_update(self) -> None:
-        """Refresh the hub's own host readings."""
-        await self.update()
-
     async def async_close(self) -> None:
         """Release the bus client on entry unload."""
         if self._client is not None:
             await self._client.close()
             self._client = None
-
-    async def get_version(self) -> str:
-        """Test connectivity to SmartHub is OK."""
-        resp = await self.client.get_smhub_version()
-        ver_string = resp.decode("iso8859-1")
-        return ver_string[9:] if ver_string.startswith("SmartIP") else "0.0.0"
 
     async def restart(self) -> None:
         """Restart hub."""
@@ -662,7 +645,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
     async def reinit_hub(self, mode: int) -> bytes:
         """Restart the event server on the hub."""
         resp = await self.client.reinit_hub(mode)
-        _LOGGER.info("Re-initialized hub with mode %s", mode)
+        _LOGGER.debug("Re-initialized hub with mode %s", mode)
         return resp
 
     async def async_system_update(self) -> int:
