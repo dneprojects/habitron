@@ -13,7 +13,9 @@ from habitron_client import (
     Router,
 )
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import area_registry as ar, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -64,48 +66,88 @@ def async_deviating_area(
     return None
 
 
-@callback
-def async_known_unique_ids(hass: HomeAssistant, entry_id: str) -> set[str]:
-    """Return the unique ids already registered for a config entry."""
-    return {
-        registered.unique_id
-        for registered in er.async_entries_for_config_entry(
-            er.async_get(hass), entry_id
-        )
-    }
+class NewEntityAreas:
+    """Deviating areas of a platform's new entities, so user moves survive reloads.
 
-
-class HbtnAreaMixin(Entity):
-    """Stamp a deviating area onto the entity, once, at first creation.
-
-    ``_initial_area_propagate`` extends it to hidden same-named device entities.
+    Stamped on registry creation, since a disabled entity is never added. A
+    deleted entity counts as known: re-adding it restores the user's settings.
+    ``propagate`` extends the area to hidden same-named entities of the device.
     """
 
-    _initial_area_id: str | None = None
-    _initial_area_propagate: bool = False
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        domain: Platform,
+        *,
+        propagate: bool = False,
+    ) -> None:
+        """Note the unique ids the registry already knows for this platform."""
+        self._hass = hass
+        self._entry = entry
+        self._domain = domain
+        self._propagate = propagate
+        self._registry = er.async_get(hass)
+        self._known = {
+            registered.unique_id
+            for registered in er.async_entries_for_config_entry(
+                self._registry, entry.entry_id
+            )
+            if registered.domain == domain
+        } | {
+            unique_id
+            for deleted_domain, platform, unique_id in self._registry.deleted_entities
+            if deleted_domain == domain and platform == DOMAIN
+        }
+        self._areas: dict[str, str] = {}
 
-    def set_initial_area(self, area_id: str | None) -> None:
-        """Stamp the area to apply once, when this entity is first created."""
-        self._initial_area_id = area_id
-
-    async def async_added_to_hass(self) -> None:
-        """Apply the first-creation area after the base registration."""
-        await super().async_added_to_hass()
-        entry = self.registry_entry
-        if self._initial_area_id is None or entry is None:
-            return
-        registry = er.async_get(self.hass)
-        registry.async_update_entity(entry.entity_id, area_id=self._initial_area_id)
+    @callback
+    def add(
+        self, unique_id: str | None, router: Router, area_index: int, area_member: int
+    ) -> None:
+        """Remember the area of a new entity that sits elsewhere than its module."""
         if (
-            not self._initial_area_propagate
-            or not entry.hidden
-            or entry.device_id is None
+            unique_id is not None
+            and unique_id not in self._known
+            and (
+                area_id := async_deviating_area(
+                    self._hass, router, area_index, area_member
+                )
+            )
+        ):
+            self._areas[unique_id] = area_id
+
+    @callback
+    def async_listen(self) -> None:
+        """Stamp the remembered areas as the entities are registered."""
+        if self._areas:
+            self._entry.async_on_unload(
+                self._hass.bus.async_listen(
+                    er.EVENT_ENTITY_REGISTRY_UPDATED, self._async_stamp
+                )
+            )
+
+    @callback
+    def _async_stamp(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        if event.data["action"] != "create":
+            return
+        registered = self._registry.async_get(event.data["entity_id"])
+        if (
+            registered is None
+            or registered.config_entry_id != self._entry.entry_id
+            or registered.domain != self._domain
+            or not (area_id := self._areas.pop(registered.unique_id, None))
         ):
             return
-        for dev_entity in er.async_entries_for_device(registry, entry.device_id):
-            if dev_entity.original_name == entry.original_name:
-                registry.async_update_entity(
-                    dev_entity.entity_id, area_id=self._initial_area_id
+        self._registry.async_update_entity(registered.entity_id, area_id=area_id)
+        if not self._propagate or not registered.hidden or not registered.device_id:
+            return
+        for dev_entity in er.async_entries_for_device(
+            self._registry, registered.device_id
+        ):
+            if dev_entity.original_name == registered.original_name:
+                self._registry.async_update_entity(
+                    dev_entity.entity_id, area_id=area_id
                 )
 
 

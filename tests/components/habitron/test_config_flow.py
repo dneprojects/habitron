@@ -2332,6 +2332,41 @@ async def test_reconfigure_flow_updates_entry_on_success(
     assert result["reason"] == "reconfigure_successful"
 
 
+@pytest.mark.parametrize(
+    ("listeners", "reloads"),
+    [pytest.param(1, 0, id="loaded"), pytest.param(0, 1, id="retrying")],
+)
+async def test_reconfigure_reloads_once(
+    hass: HomeAssistant,
+    setup_homeassistant: None,
+    mock_habitron_client: MagicMock,
+    mock_coordinator_setup: None,
+    mock_ws_provider: MagicMock,
+    mock_coordinator_refresh: AsyncMock,
+    listeners: int,
+    reloads: int,
+) -> None:
+    """The update listener of a loaded entry reloads it; nothing reloads twice."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, title=MOCK_NAME, unique_id=MOCK_UID, data=MOCK_CONFIG_DATA
+    )
+    entry.add_to_hass(hass)
+    listener = AsyncMock()
+    [entry.add_update_listener(listener) for _ in range(listeners)]
+
+    result = await entry.start_reconfigure_flow(hass)
+    with patch.object(hass.config_entries, "async_schedule_reload") as schedule:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], user_input={CONF_HOST: "10.0.0.99", "websock_token": ""}
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_HOST] == "10.0.0.99"
+    assert listener.await_count == listeners
+    assert schedule.call_count == reloads
+
+
 async def test_reconfigure_flow_surfaces_cannot_connect(
     hass: HomeAssistant,
     setup_homeassistant: None,

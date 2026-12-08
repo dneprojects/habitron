@@ -1,123 +1,175 @@
 """Tests for the shared Habitron entity helpers.
 
 These cover the parts of ``_helpers`` that the platform tests only reach
-indirectly, if at all: the first-creation area stamp with its propagation to
-hidden duplicates, and the two message helpers that resolve an entity through
-the registry before touching it.
+indirectly: the areas of new entities and the two message helpers.
 """
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from habitron_client import Area, Router
 import pytest
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.habitron._helpers import (
-    HbtnAreaMixin,
+    NewEntityAreas,
     async_show_on_display,
     selected_message_id,
 )
-from custom_components.habitron.const import ATTR_MESSAGE_ID
+from custom_components.habitron.const import ATTR_MESSAGE_ID, DOMAIN
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
 
 _HELPERS = "custom_components.habitron._helpers"
 
 
-class _AreaEntity(HbtnAreaMixin):
-    """Minimal entity carrying nothing but the mixin under test."""
-
-    _initial_area_propagate = True
+_AREA_UID = "mod_1_out_1"
 
 
-def _entity(*, hidden: bool = True, device_id: str | None = "dev1") -> _AreaEntity:
-    """An entity whose registry entry is a hidden switch duplicate."""
-    entity = _AreaEntity()
-    entity.hass = MagicMock()
-    entity.registry_entry = MagicMock(
-        entity_id="switch.primary",
-        hidden=hidden,
-        device_id=device_id,
-        original_name="Light",
-    )
-    return entity
+def _router() -> Router:
+    router = Router(uid="rt_1")
+    router.areas = [Area(nmbr=1, name="Living"), Area(nmbr=2, name="Garden")]
+    return router
 
 
-def _duplicates() -> list[MagicMock]:
-    """One same-named entity on the device and one unrelated to it."""
-    duplicate = MagicMock(entity_id="switch.duplicate", original_name="Light")
-    unrelated = MagicMock(entity_id="switch.unrelated", original_name="Other")
-    return [duplicate, unrelated]
-
-
-async def test_initial_area_is_stamped_once() -> None:
-    """The stamped area lands on the entity that was just created."""
-    entity = _entity(hidden=False)
-    entity.set_initial_area("area-2")
-    registry = MagicMock()
-
-    with patch(f"{_HELPERS}.er.async_get", return_value=registry):
-        await entity.async_added_to_hass()
-
-    registry.async_update_entity.assert_called_once_with(
-        "switch.primary", area_id="area-2"
+def _register(
+    hass: HomeAssistant, entry: MockConfigEntry, unique_id: str, **kwargs: Any
+) -> er.RegistryEntry:
+    return er.async_get(hass).async_get_or_create(
+        "switch", DOMAIN, unique_id, config_entry=entry, **kwargs
     )
 
 
-async def test_initial_area_propagates_to_hidden_duplicates() -> None:
-    """A hidden entity's area is pushed to same-named duplicates on the device.
-
-    Bus updates leave duplicate hidden entities behind on the switch platform;
-    without this, one of them keeps the device area and the entity appears in
-    two rooms at once.
-    """
-    entity = _entity()
-    entity.set_initial_area("area-2")
-    registry = MagicMock()
-
-    with (
-        patch(f"{_HELPERS}.er.async_get", return_value=registry),
-        patch(f"{_HELPERS}.er.async_entries_for_device", return_value=_duplicates()),
-    ):
-        await entity.async_added_to_hass()
-
-    updated = [call.args[0] for call in registry.async_update_entity.call_args_list]
-    assert updated == ["switch.primary", "switch.duplicate"]
+@pytest.fixture
+def entry(hass: HomeAssistant) -> MockConfigEntry:
+    """A config entry the registered entities belong to."""
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    return entry
 
 
 @pytest.mark.parametrize(
-    ("hidden", "device_id"),
+    "disabled_by",
+    [None, er.RegistryEntryDisabler.INTEGRATION],
+    ids=["enabled", "disabled"],
+)
+async def test_new_entity_gets_its_area_on_registration(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    disabled_by: er.RegistryEntryDisabler | None,
+) -> None:
+    """The area comes with the registration, so a disabled entity gets it too."""
+    areas = NewEntityAreas(hass, entry, Platform.SWITCH)
+    areas.add(_AREA_UID, _router(), 2, 1)
+    areas.async_listen()
+
+    entity_id = _register(hass, entry, _AREA_UID, disabled_by=disabled_by).entity_id
+    await hass.async_block_till_done()
+
+    garden = ar.async_get(hass).async_get_area_by_name("Garden")
+    assert er.async_get(hass).async_get(entity_id).area_id == garden.id
+
+
+@pytest.mark.parametrize(
+    ("area_index", "area_member"),
+    [(0, 1), (1, 1)],
+    ids=["no-area", "module-area"],
+)
+async def test_entity_in_its_modules_area_gets_none(
+    hass: HomeAssistant, entry: MockConfigEntry, area_index: int, area_member: int
+) -> None:
+    """Only an area other than the module's is stamped, and only that is created."""
+    areas = NewEntityAreas(hass, entry, Platform.SWITCH)
+    areas.add(_AREA_UID, _router(), area_index, area_member)
+    areas.async_listen()
+
+    entity_id = _register(hass, entry, _AREA_UID).entity_id
+    await hass.async_block_till_done()
+
+    assert er.async_get(hass).async_get(entity_id).area_id is None
+    assert list(ar.async_get(hass).async_list_areas()) == []
+
+
+async def test_known_entity_keeps_the_users_area(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """A registered or deleted entity is not new: its area stays the user's."""
+    registry = er.async_get(hass)
+    kept = _register(hass, entry, "kept")
+    registry.async_remove(_register(hass, entry, "deleted").entity_id)
+    areas = NewEntityAreas(hass, entry, Platform.SWITCH)
+    areas.add("kept", _router(), 2, 1)
+    areas.add("deleted", _router(), 2, 1)
+    areas.async_listen()
+
+    restored = _register(hass, entry, "deleted")
+    await hass.async_block_till_done()
+
+    assert registry.async_get(kept.entity_id).area_id is None
+    assert registry.async_get(restored.entity_id).area_id is None
+
+
+async def test_other_platform_with_the_same_id_is_left_alone(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """The area belongs to the platform that noted it."""
+    areas = NewEntityAreas(hass, entry, Platform.LIGHT)
+    areas.add(_AREA_UID, _router(), 2, 1)
+    areas.async_listen()
+
+    entity_id = _register(hass, entry, _AREA_UID).entity_id
+    await hass.async_block_till_done()
+
+    assert er.async_get(hass).async_get(entity_id).area_id is None
+
+
+@pytest.mark.parametrize(
+    ("propagate", "hidden_by", "moved"),
     [
-        pytest.param(False, "dev1", id="not_hidden"),
-        pytest.param(True, None, id="no_device"),
+        pytest.param(True, er.RegistryEntryHider.INTEGRATION, True, id="hidden"),
+        pytest.param(True, None, False, id="visible"),
+        pytest.param(False, er.RegistryEntryHider.INTEGRATION, False, id="off"),
     ],
 )
-async def test_initial_area_skips_propagation(
-    hidden: bool, device_id: str | None
+async def test_hidden_entity_takes_its_duplicates_along(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    propagate: bool,
+    hidden_by: er.RegistryEntryHider | None,
+    moved: bool,
 ) -> None:
-    """Propagation is limited to a hidden entity that belongs to a device."""
-    entity = _entity(hidden=hidden, device_id=device_id)
-    entity.set_initial_area("area-2")
-    registry = MagicMock()
-
-    with (
-        patch(f"{_HELPERS}.er.async_get", return_value=registry),
-        patch(f"{_HELPERS}.er.async_entries_for_device") as mock_entries,
-    ):
-        await entity.async_added_to_hass()
-
-    mock_entries.assert_not_called()
-    registry.async_update_entity.assert_called_once_with(
-        "switch.primary", area_id="area-2"
+    """A hidden entity's area reaches the same-named entities of its device."""
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "mod_1")}
     )
+    duplicate = _register(
+        hass, entry, "duplicate", device_id=device.id, original_name="Light"
+    )
+    other = _register(hass, entry, "other", device_id=device.id, original_name="Fan")
+    areas = NewEntityAreas(hass, entry, Platform.SWITCH, propagate=propagate)
+    areas.add(_AREA_UID, _router(), 2, 1)
+    areas.async_listen()
 
+    _register(
+        hass,
+        entry,
+        _AREA_UID,
+        device_id=device.id,
+        original_name="Light",
+        hidden_by=hidden_by,
+    )
+    await hass.async_block_till_done()
 
-async def test_no_initial_area_touches_nothing() -> None:
-    """Without a stamped area the registry is left alone entirely."""
-    entity = _entity()
-    registry = MagicMock()
-
-    with patch(f"{_HELPERS}.er.async_get", return_value=registry):
-        await entity.async_added_to_hass()
-
-    registry.async_update_entity.assert_not_called()
+    registry = er.async_get(hass)
+    garden = ar.async_get(hass).async_get_area_by_name("Garden")
+    assert (registry.async_get(duplicate.entity_id).area_id == garden.id) is moved
+    assert registry.async_get(other.entity_id).area_id is None
 
 
 def test_selected_message_id_reads_the_list_attribute() -> None:

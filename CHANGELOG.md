@@ -3,6 +3,18 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.4.10b4
+- Beta. Fixed: the climate entity of a Smart Controller Mini no longer shows air quality as humidity.
+- Beta. Fixed: English texts were missing for module health, and several setup texts showed raw `[%key:…]` references.
+- Beta. Fixed: the dialog for a discovered SmartHub has a title and text.
+- Beta. Fixed: reconfiguring a hub reloads it once instead of twice.
+- Beta. Fixed: an entity that starts disabled still gets its own room, and a deleted entity keeps the user's room when it comes back.
+- Beta. Fixed: "Mirror started" on the router updates without a module change.
+- Beta. Fixed: panel battery and temperature reports no longer fill the recorder database.
+- Beta. Fixed: a camera stream no longer fails when the panel leaves out ICE fields, and ends at once when the panel sends no answer.
+- Beta. Fixed: the end of a voice command always reaches a full audio queue.
+- Beta. Changed: "not understood" is spoken in the language of the voice assistant.
+
 ## v3.4.10b3
 - Beta. Changed: wake word near misses (SC Touch app 1.5.10) are kept in their own subfolder `near_miss` with their own limit of 500, so they never push out real triggers.
 

@@ -5,21 +5,14 @@ from typing import TYPE_CHECKING, Any, cast
 from habitron_client import Flag, Led, Module, Output, SmartController
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
-from homeassistant.const import STATE_ON, EntityCategory
+from homeassistant.const import STATE_ON, EntityCategory, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import (
-    HabitronEntity,
-    HbtnAreaMixin,
-    async_deviating_area,
-    async_known_unique_ids,
-    habitron_command,
-    hbtn_device_info,
-)
+from ._helpers import HabitronEntity, NewEntityAreas, habitron_command, hbtn_device_info
 from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_SWITCHES, SeaConfigEntry, SeaSwitch
@@ -46,18 +39,14 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     router = coordinator.router
     coord = coordinator
-    # Stamp a deviating area only on first creation, so user moves survive reloads.
-    known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
+    areas = NewEntityAreas(hass, entry, Platform.SWITCH, propagate=True)
 
     new_devices: list[SwitchEntity] = []
     for module in router.modules:
         for output in module.outputs:
             if abs(output.type) == 1:  # standard relay output
                 switched = SwitchedOutput(coord, module, output, len(new_devices))
-                if switched.unique_id not in known_unique_ids:
-                    switched.set_initial_area(
-                        async_deviating_area(hass, router, output.area, module.area)
-                    )
+                areas.add(switched.unique_id, router, output.area, module.area)
                 new_devices.append(switched)
         for led in module.leds:
             if led.type != 0:
@@ -97,15 +86,13 @@ async def async_setup_entry(
             )
         )
 
+    areas.async_listen()
     if new_devices:
         async_add_entities(new_devices)
 
 
-class SwitchedOutput(HbtnAreaMixin, HabitronEntity, SwitchEntity):
+class SwitchedOutput(HabitronEntity, SwitchEntity):
     """Representation of a Habitron relay output as a switch."""
-
-    # Bus updates create hidden duplicate outputs; extend the area to them too.
-    _initial_area_propagate = True
 
     def __init__(
         self, coordinator: HbtnCoordinator, module: Module, output: Output, idx: int

@@ -111,11 +111,12 @@ class HbtnClimate(CoordinatorEntity[HbtnCoordinator], ClimateEntity):
             self._attr_translation_key = "climate_2"
             self._attr_entity_registry_enabled_default = module.climate_ctl12 == 2
 
-        self._humidity: Sensor | None = None
+        # By name: the Mini has air quality where the Touch has humidity.
+        self._humidity: Sensor | None = next(
+            (sensor for sensor in module.sensors if sensor.name == "Humidity"), None
+        )
         if len(module.sensors) > 1:
             self._temperature = module.sensors[1 + controller_idx]
-            if len(module.sensors) > 3:
-                self._humidity = module.sensors[3]
         else:
             self._temperature = module.sensors[0]
         self._setvalue: SetValue = module.setvalues[

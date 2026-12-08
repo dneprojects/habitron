@@ -1,5 +1,6 @@
 {
   "config": {
+    "flow_title": "{name}",
     "abort": {
       "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
       "no_host_in_ssdp": "The discovered device did not report a host address.",
@@ -18,6 +19,10 @@
       "no_mac_address": "The SmartHub did not report a MAC address, which Home Assistant needs to tell one hub from another. Please update the SmartHub software."
     },
     "step": {
+      "discovery_confirm": {
+        "title": "SmartHub found",
+        "description": "Set up the SmartHub at {name}?"
+      },
       "user": {
         "data": {
           "host": "Host name or IP of SmartHub",
@@ -832,6 +837,9 @@
     },
     "voice_disabled": {
       "message": "Voice recognition is disabled on this panel."
+    },
+    "not_understood": {
+      "message": "Sorry, I did not understand that."
     }
   },
   "system_health": {

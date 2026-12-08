@@ -1,23 +1,28 @@
 {
   "config": {
+    "flow_title": "{name}",
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
+      "already_configured": "Device is already configured",
       "no_host_in_ssdp": "The discovered device did not report a host address.",
-      "reconfigure_successful": "[%key:common::config_flow::abort::reconfigure_successful%]",
-      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "reconfigure_successful": "Reconfiguration was successful",
+      "unknown": "Unexpected error",
       "sea_not_supported": "The Smart Energy Agent is set up by its add-on.",
       "invalid_discovery": "The SmartHub app sent incomplete pairing data.",
-      "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
+      "cannot_connect": "Failed to connect",
       "no_mac_address": "The SmartHub did not report a MAC address, which Home Assistant needs to tell one hub from another. Please update the SmartHub software.",
       "unique_id_mismatch": "The SmartHub at this address is a different hub. Set up that hub as a new entry instead."
     },
     "error": {
       "cannot_connect": "Cannot connect to SmartHub",
       "host_not_found": "Host name not found, try with IP",
-      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "unknown": "Unexpected error",
       "no_mac_address": "The SmartHub did not report a MAC address, which Home Assistant needs to tell one hub from another. Please update the SmartHub software."
     },
     "step": {
+      "discovery_confirm": {
+        "title": "SmartHub found",
+        "description": "Set up the SmartHub at {name}?"
+      },
       "user": {
         "data": {
           "host": "Host name or IP of SmartHub",
@@ -31,12 +36,12 @@
       },
       "reconfigure": {
         "data": {
-          "host": "[%key:component::habitron::config::step::user::data::host%]",
-          "websock_token": "[%key:component::habitron::config::step::user::data::websock_token%]"
+          "host": "Host name or IP of SmartHub",
+          "websock_token": "Token for websocket authentication"
         },
         "data_description": {
-          "host": "[%key:component::habitron::config::step::user::data_description::host%]",
-          "websock_token": "[%key:component::habitron::config::step::user::data_description::websock_token%]"
+          "host": "DNS name or IPv4 address of the SmartHub. Use \"local\" if Home Assistant runs on the SmartCenter itself.",
+          "websock_token": "Optional long-lived access token, only required when SC Touch and Assist run on a remote Home Assistant instance."
         },
         "title": "Reconfigure SmartHub connection"
       },
@@ -57,7 +62,7 @@
     "error": {
       "cannot_connect": "Cannot connect to SmartHub",
       "host_not_found": "Host name not found, try with IP",
-      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "unknown": "Unexpected error",
       "no_mac_address": "The SmartHub did not report a MAC address, which Home Assistant needs to tell one hub from another. Please update the SmartHub software."
     },
     "step": {
@@ -69,8 +74,8 @@
           "unbind_panels": "Release panel bindings"
         },
         "data_description": {
-          "host": "[%key:component::habitron::config::step::user::data_description::host%]",
-          "websock_token": "[%key:component::habitron::config::step::user::data_description::websock_token%]",
+          "host": "DNS name or IPv4 address of the SmartHub. Use \"local\" if Home Assistant runs on the SmartCenter itself.",
+          "websock_token": "Optional long-lived access token, only required when SC Touch and Assist run on a remote Home Assistant instance.",
           "panel_user": "Home Assistant user the SC Touch panels log in with, in addition to the user a panel is bound to. If empty, each panel is bound to the user that first connects it.",
           "unbind_panels": "Selected panels lose their bound user when saved."
         },
@@ -94,6 +99,9 @@
       },
       "listening_status": {
         "name": "Listening status"
+      },
+      "module_health": {
+        "name": "Health"
       },
       "cheap_now": {
         "name": "Cheap now"
@@ -829,6 +837,9 @@
     },
     "voice_disabled": {
       "message": "Voice recognition is disabled on this panel."
+    },
+    "not_understood": {
+      "message": "Sorry, I did not understand that."
     }
   },
   "system_health": {

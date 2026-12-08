@@ -8,20 +8,14 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import (
-    HbtnAreaMixin,
-    async_deviating_area,
-    async_known_unique_ids,
-    async_subscribe_member,
-    hbtn_device_info,
-)
+from ._helpers import NewEntityAreas, async_subscribe_member, hbtn_device_info
 from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, SIGNAL_SATELLITE_LISTENING
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_BINARY_SENSORS, SeaBinarySensor, SeaConfigEntry
@@ -46,8 +40,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     hbtn_rt = coordinator.router
 
-    # Stamp a deviating area only on first creation, so user moves survive reloads.
-    known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
+    areas = NewEntityAreas(hass, entry, Platform.BINARY_SENSOR)
 
     new_devices: list[BinarySensorEntity] = []
     for hbt_module in hbtn_rt.modules:
@@ -56,12 +49,7 @@ async def async_setup_entry(
                 switch = InputSwitchPush(
                     mod_input, hbt_module, coordinator, len(new_devices)
                 )
-                if switch.unique_id not in known_unique_ids:
-                    switch.set_initial_area(
-                        async_deviating_area(
-                            hass, hbtn_rt, mod_input.area, hbt_module.area
-                        )
-                    )
+                areas.add(switch.unique_id, hbtn_rt, mod_input.area, hbt_module.area)
                 new_devices.append(switch)
         for mod_sensor in hbt_module.sensors:
             if mod_sensor.name == "Movement":
@@ -82,6 +70,7 @@ async def async_setup_entry(
     for rt_stat in hbtn_rt.states:
         new_devices.append(HbtnState(rt_stat, hbtn_rt, coordinator, len(new_devices)))
 
+    areas.async_listen()
     if new_devices:
         async_add_entities(new_devices)
 
@@ -114,7 +103,7 @@ class HbtnBinSensor(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
         return hbtn_device_info(self._module.uid)
 
 
-class InputSwitch(HbtnAreaMixin, HbtnBinSensor):
+class InputSwitch(HbtnBinSensor):
     """Representation of habitron switch input entities."""
 
     _attr_translation_key = "input_switch"
@@ -234,9 +223,14 @@ class HbtnState(CoordinatorEntity[HbtnCoordinator], BinarySensorEntity):
         """Return information to link this entity with the correct device."""
         return hbtn_device_info(self._module.uid)
 
+    async def async_added_to_hass(self) -> None:
+        """Follow the state between module changes; each poll refreshes it."""
+        await super().async_added_to_hass()
+        async_subscribe_member(self, self._state, self.async_write_ha_state)
+
     @property
     def is_on(self) -> bool:
-        """Return status of output."""
+        """Return whether the state is set."""
         return self._state.value == 1
 
 

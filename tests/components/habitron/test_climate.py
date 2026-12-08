@@ -1,6 +1,6 @@
 """Tests for the Habitron climate platform."""
 
-from habitron_client import HabitronError
+from habitron_client import HabitronError, Sensor
 import pytest
 
 from homeassistant.components.climate import (
@@ -44,6 +44,27 @@ async def test_climate_state(hass: HomeAssistant, real_setup: RealSetup) -> None
     assert state.attributes[ATTR_FRIENDLY_NAME] == "Touch Climate"
     # The bus reports no valve or relay state, so no action is guessed.
     assert ATTR_HVAC_ACTION not in state.attributes
+
+
+async def test_mini_shows_no_humidity(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """The Mini has no humidity sensor; its air quality is not shown as one."""
+    module = touch_controller(
+        typ=b"2",
+        mod_type="Smart Controller Mini",
+        sensors=[
+            Sensor(name="Movement", nmbr=0, type=2, value=0),
+            Sensor(name="Temperature", nmbr=1, type=2, value=21.0),
+            Sensor(name="Illuminance", nmbr=2, type=2, value=300),
+            Sensor(name="Airquality", nmbr=3, type=2, value=80),
+        ],
+    )
+    await real_setup(router_with(module))
+
+    state = hass.states.get(entity_id_of(hass, CLIMATE_DOMAIN, CLIMATE_UID))
+    assert state.attributes[ATTR_CURRENT_TEMPERATURE] == 21.0
+    assert ATTR_CURRENT_HUMIDITY not in state.attributes
 
 
 async def test_missing_reading_is_unknown(

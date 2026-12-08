@@ -216,20 +216,36 @@ async def test_configuration_is_empty_until_the_panel_reports() -> None:
     assert config.active_wake_words == []
 
 
-async def test_respond_no_text_recognized_runs_internal_announce() -> None:
-    """respond_no_text_recognized fires an internal announce + flips state IDLE."""
-    sat = _make_sat()
-    sat.async_internal_announce = AsyncMock()
-    sat._set_state = MagicMock()
-    await sat.respond_no_text_recognized()
-    sat.async_internal_announce.assert_awaited()
-
-
 def _make_pipeline_event(event_type: object, data: dict | None = None) -> MagicMock:
     event = MagicMock()
     event.type = event_type
     event.data = data or {}
     return event
+
+
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        pytest.param("de", "Das habe ich nicht verstanden.", id="de"),
+        pytest.param("en", "Sorry, I did not understand that.", id="en"),
+        pytest.param("fr", "Sorry, I did not understand that.", id="fallback"),
+    ],
+)
+async def test_not_understood_in_the_runs_language(
+    hass: HomeAssistant, language: str, message: str
+) -> None:
+    """The reply is spoken in the language of the pipeline run."""
+    sat = _make_sat(hass)
+    sat.async_internal_announce = AsyncMock()
+    sat.on_pipeline_event(
+        _make_pipeline_event(PipelineEventType.RUN_START, {"language": language})
+    )
+
+    await sat.respond_no_text_recognized()
+
+    sat.async_internal_announce.assert_awaited_once_with(
+        message=message, preannounce=False
+    )
 
 
 def test_on_pipeline_event_reaches_the_panel_run() -> None:
@@ -344,3 +360,21 @@ async def test_provider_registration_follows_entity_lifecycle() -> None:
         sat._provider.register_assist_satellite.assert_called_once_with(sat)
         await sat.async_will_remove_from_hass()
     sat._provider.unregister_assist_satellite.assert_called_once_with(sat)
+
+
+async def test_removal_cancels_a_pending_reply(hass: HomeAssistant) -> None:
+    """A 'not understood' still waiting for the panel ends with the entity."""
+    sat = _make_sat(hass)
+    sat.respond_no_text_recognized = AsyncMock(side_effect=asyncio.Event().wait)
+    for event in (STT_START, SPEECH, NO_TEXT):
+        sat.on_pipeline_event(event)
+    await asyncio.sleep(0)
+
+    with patch(
+        "homeassistant.helpers.entity.Entity.async_will_remove_from_hass",
+        new=AsyncMock(),
+    ):
+        await sat.async_will_remove_from_hass()
+    await asyncio.sleep(0)
+
+    assert sat._not_understood.cancelled()

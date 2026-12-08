@@ -60,6 +60,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import MOCK_HOST, MOCK_SMHUB_INFO, MOCK_UID
@@ -679,89 +680,34 @@ def test_habitron_client_sensor_device_info() -> None:
     assert ("habitron", "MOD-T") in entity.device_info.identifiers
 
 
-def test_habitron_client_sensor_handle_event_other_stream_skipped() -> None:
-    """An event for another stream is ignored."""
-    mod = MagicMock()
-    mod.uid = "MOD-T"
-    mod.stream_name = "touch_1"
-    entity = HabitronClientSensor(
-        mod,
-        "voltage",
-        "V",
-        SensorDeviceClass.VOLTAGE,
-        "V",
-        None,
-        2,
-    )
-    entity.async_write_ha_state = MagicMock()
-    event = MagicMock()
-    event.data = {"stream_name": "other", "data": {"voltage": 12.5}}
-    entity._handle_device_update(event)
-    entity.async_write_ha_state.assert_not_called()
-
-
-def test_habitron_client_sensor_handle_event_missing_data_skipped() -> None:
-    """An event without ``data`` is ignored."""
-    mod = MagicMock()
-    mod.uid = "MOD-T"
-    mod.stream_name = "touch_1"
-    entity = HabitronClientSensor(
-        mod,
-        "voltage",
-        "V",
-        SensorDeviceClass.VOLTAGE,
-        "V",
-        None,
-        2,
-    )
-    entity.async_write_ha_state = MagicMock()
-    event = MagicMock()
-    event.data = {"stream_name": "touch_1"}
-    entity._handle_device_update(event)
-    entity.async_write_ha_state.assert_not_called()
-
-
-def test_habitron_client_sensor_handle_event_writes_state() -> None:
-    """A matching event updates the cached value and writes state."""
-    mod = MagicMock()
-    mod.uid = "MOD-T"
-    mod.stream_name = "touch_1"
-    entity = HabitronClientSensor(
-        mod,
-        "voltage",
-        "V",
-        SensorDeviceClass.VOLTAGE,
-        "V",
-        None,
-        2,
-    )
-    entity.async_write_ha_state = MagicMock()
-    event = MagicMock()
-    event.data = {"stream_name": "touch_1", "data": {"voltage": 12.5}}
-    entity._handle_device_update(event)
-    assert entity._attr_native_value == 12.5
-
-
-async def test_habitron_client_sensor_async_added_listens_for_bus_event(
+@pytest.mark.parametrize(
+    ("stream_name", "payload", "value"),
+    [
+        pytest.param("touch_1", {"voltage": 12.5}, 12.5, id="own-report"),
+        pytest.param("other_2", {"voltage": 12.5}, None, id="other-panel"),
+        pytest.param("touch_1", {"battery_level": 80}, None, id="other-value"),
+    ],
+)
+async def test_habitron_client_sensor_takes_its_panels_report(
     hass: HomeAssistant,
+    stream_name: str,
+    payload: dict[str, float],
+    value: float | None,
 ) -> None:
-    """async_added_to_hass subscribes to ``habitron_device_update``."""
+    """A client sensor takes its value from its own panel's report only."""
     mod = MagicMock()
     mod.uid = "MOD-T"
     mod.stream_name = "touch_1"
     entity = HabitronClientSensor(
-        mod,
-        "voltage",
-        "V",
-        SensorDeviceClass.VOLTAGE,
-        "V",
-        None,
-        2,
+        mod, "voltage", "V", SensorDeviceClass.VOLTAGE, "V", None, 2
     )
     entity.hass = hass
-    entity.async_on_remove = MagicMock()
+    entity.async_write_ha_state = MagicMock()
     await entity.async_added_to_hass()
-    entity.async_on_remove.assert_called()
+
+    async_dispatcher_send(hass, f"habitron_device_report_{stream_name}", payload)
+
+    assert entity.native_value == value
 
 
 async def test_async_setup_entry_emits_all_sensor_types(hass: HomeAssistant) -> None:
@@ -877,11 +823,7 @@ async def test_async_setup_entry_emits_all_sensor_types(hass: HomeAssistant) -> 
     entry.runtime_data.router = router
 
     added: list = []
-    with patch("custom_components.habitron.sensor.er.async_get") as mock_get:
-        registry = MagicMock()
-        registry.async_get_entity_id = MagicMock(return_value="sensor.fake")
-        mock_get.return_value = registry
-        await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
+    await async_setup_entry(hass, entry, added.extend)  # pylint: disable=home-assistant-tests-direct-platform-async-setup-entry
 
     unique_ids = {e.unique_id for e in added}
     assert unique_ids >= {

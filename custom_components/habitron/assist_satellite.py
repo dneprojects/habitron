@@ -31,6 +31,7 @@ from homeassistant.helpers.dispatcher import (
 )
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.translation import async_get_translations
 
 from ._helpers import hbtn_device_info
 from .const import DOMAIN, SIGNAL_SATELLITE_LISTENING
@@ -123,6 +124,8 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
             | AssistSatelliteEntityFeature.START_CONVERSATION
         )
         self._speech_heard = False
+        self._language: str | None = None
+        self._not_understood: asyncio.Task[None] | None = None
         self.recognition_disabled = False
         self.panel_run: PanelRun | None = None
         # Oldest first: the panel reports the ends in the order it got the URLs.
@@ -165,6 +168,8 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
     async def async_will_remove_from_hass(self) -> None:
         """Leave the provider."""
         self._cancel_reply_timeout()
+        if self._not_understood is not None:
+            self._not_understood.cancel()
         self._provider.unregister_assist_satellite(self)
         await super().async_will_remove_from_hass()
 
@@ -365,12 +370,15 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         self.async_write_ha_state()
 
     async def respond_no_text_recognized(self) -> None:
-        """Handle 'no text recognized' scenario."""
-        _LOGGER.warning(
-            "HbtnAssistSat: respond_no_text_recognized called for %s", self._stream_name
+        """Say in the run's language that the speech was not understood."""
+        _LOGGER.debug("No text recognized for %s", self._stream_name)
+        language = self._language or self.hass.config.language
+        strings = await async_get_translations(
+            self.hass, language, "exceptions", [DOMAIN]
         )
         await self.async_internal_announce(
-            message="Das habe ich nicht verstanden.", preannounce=False
+            message=strings[f"component.{DOMAIN}.exceptions.not_understood.message"],
+            preannounce=False,
         )
 
     @callback
@@ -378,7 +386,9 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
         """Stream TTS to the panel and say when speech was not understood."""
         if self.panel_run is not None:
             self.panel_run.on_event(event)
-        if event.type == PipelineEventType.STT_START:
+        if event.type == PipelineEventType.RUN_START:
+            self._language = (event.data or {}).get("language")
+        elif event.type == PipelineEventType.STT_START:
             self._speech_heard = False
         elif event.type == PipelineEventType.STT_VAD_START:
             self._speech_heard = True
@@ -388,4 +398,6 @@ class HbtnAssistSat(HbtnPanelEntity, AssistSatelliteEntity):
             # Silence after the wake word is most likely a false trigger: end
             # quietly. A question ends on its own.
             elif self._speech_heard and self._ask_question_future is None:
-                self.hass.async_create_task(self.respond_no_text_recognized())
+                self._not_understood = self.hass.async_create_task(
+                    self.respond_no_text_recognized()
+                )

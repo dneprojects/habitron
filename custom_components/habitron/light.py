@@ -10,14 +10,13 @@ from homeassistant.components.light import (
     ColorMode,
     LightEntity,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import (
-    HbtnAreaMixin,
-    async_deviating_area,
-    async_known_unique_ids,
+    NewEntityAreas,
     async_subscribe_member,
     habitron_command,
     hbtn_device_info,
@@ -38,8 +37,7 @@ async def async_setup_entry(
     """Add lights for passed config_entry in HA."""
     coordinator = entry.runtime_data
     router = coordinator.router
-    # Stamp a deviating area only on first creation, so user moves survive reloads.
-    known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
+    areas = NewEntityAreas(hass, entry, Platform.LIGHT)
 
     new_devices: list[LightEntity] = []
     for hbt_module in router.modules:
@@ -49,12 +47,7 @@ async def async_setup_entry(
                 dimmer = DimmedOutput(
                     mod_output, hbt_module, coordinator, len(new_devices)
                 )
-                if dimmer.unique_id not in known_unique_ids:
-                    dimmer.set_initial_area(
-                        async_deviating_area(
-                            hass, router, mod_output.area, hbt_module.area
-                        )
-                    )
+                areas.add(dimmer.unique_id, router, mod_output.area, hbt_module.area)
                 new_devices.append(dimmer)
 
         if hbt_module.typ in COLOR_LED_TYPES:
@@ -62,11 +55,12 @@ async def async_setup_entry(
                 HbtnColorLight(cled, hbt_module, coordinator, len(new_devices))
                 for cled in hbt_module.color_leds
             )
+    areas.async_listen()
     if new_devices:
         async_add_entities(new_devices)
 
 
-class SwitchedLight(HbtnAreaMixin, CoordinatorEntity[HbtnCoordinator], LightEntity):
+class SwitchedLight(CoordinatorEntity[HbtnCoordinator], LightEntity):
     """Representation of a Habitron output as an on/off light."""
 
     _attr_has_entity_name = True

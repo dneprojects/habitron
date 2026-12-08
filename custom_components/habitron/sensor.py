@@ -15,7 +15,6 @@ from habitron_client import (
 )
 
 from homeassistant.components.sensor import (
-    DOMAIN as SENSOR_DOMAIN,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -25,22 +24,24 @@ from homeassistant.const import (
     LIGHT_LUX,
     PERCENTAGE,
     EntityCategory,
+    Platform,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfFrequency,
     UnitOfSpeed,
     UnitOfTemperature,
 )
-from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.helpers import area_registry as ar, entity_registry as er
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import async_subscribe_member, hbtn_device_info
-from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
+from ._helpers import NewEntityAreas, async_subscribe_member, hbtn_device_info
+from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_SENSORS, SeaConfigEntry, SeaSensor
+from .ws_provider.provider import SIGNAL_DEVICE_REPORT
 
 PARALLEL_UPDATES = 0
 
@@ -61,25 +62,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     hbtn_rt = coordinator.router
 
-    area_reg = ar.async_get(hass)
-    bus_area_names = {area.nmbr: area.name for area in hbtn_rt.areas}
-
-    def bus_area_id(area_no: int) -> str | None:
-        """Return the HA area for a bus area, creating it only when needed."""
-        name = bus_area_names.get(area_no)
-        return area_reg.async_get_or_create(name).id if name else None
-
-    # Set an analog input's own area only on first registration, never on reload.
-    ent_reg = er.async_get(hass)
-    known_unique_ids = {
-        registered.unique_id
-        for registered in er.async_entries_for_config_entry(ent_reg, entry.entry_id)
-    } | {
-        unique_id
-        for domain, platform, unique_id in ent_reg.deleted_entities
-        if domain == SENSOR_DOMAIN and platform == DOMAIN
-    }
-    pending_areas: dict[str, str] = {}
+    areas = NewEntityAreas(hass, entry, Platform.SENSOR)
 
     new_devices: list[SensorEntity] = []
 
@@ -176,13 +159,12 @@ async def async_setup_entry(
         for ain in hbt_module.analogins:
             if ain.type != 3:
                 continue
-            analog_uid = f"{hbt_module.uid}_{ANALOG_DESCRIPTION.key}_{ain.nmbr}"
-            if (
-                ain.area not in (0, hbt_module.area)
-                and analog_uid not in known_unique_ids
-                and (area_id := bus_area_id(ain.area)) is not None
-            ):
-                pending_areas[analog_uid] = area_id
+            areas.add(
+                f"{hbt_module.uid}_{ANALOG_DESCRIPTION.key}_{ain.nmbr}",
+                hbtn_rt,
+                ain.area,
+                hbt_module.area,
+            )
             add_described(hbt_module, ain, (ANALOG_DESCRIPTION,))
         for mod_sensor in hbt_module.sensors:
             add_described(
@@ -204,26 +186,7 @@ async def async_setup_entry(
         for router_member in router_members:
             add_described(hbtn_rt, router_member, (router_description,))
 
-    if pending_areas:
-        # On registry creation, since a disabled entity is never added.
-        @callback
-        def _async_stamp_area(
-            event: Event[er.EventEntityRegistryUpdatedData],
-        ) -> None:
-            if event.data["action"] != "create":
-                return
-            registered = ent_reg.async_get(event.data["entity_id"])
-            if (
-                registered is not None
-                and registered.config_entry_id == entry.entry_id
-                and (area_id := pending_areas.pop(registered.unique_id, None))
-            ):
-                ent_reg.async_update_entity(registered.entity_id, area_id=area_id)
-
-        entry.async_on_unload(
-            hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _async_stamp_area)
-        )
-
+    areas.async_listen()
     if new_devices:
         async_add_entities(new_devices)
 
@@ -650,21 +613,16 @@ class HabitronClientSensor(SensorEntity):
     async def async_added_to_hass(self) -> None:
         """Register callbacks when entity is added."""
         self.async_on_remove(
-            self.hass.bus.async_listen(
-                "habitron_device_update", self._handle_device_update
+            async_dispatcher_connect(
+                self.hass,
+                SIGNAL_DEVICE_REPORT.format(self._target_stream_name),
+                self._handle_device_report,
             )
         )
 
     @callback
-    def _handle_device_update(self, event: Event) -> None:
-        """Handle incoming device update events."""
-        if event.data.get("stream_name") != self._target_stream_name:
-            return
-
-        if not event.data or "data" not in event.data:
-            return
-
-        payload = event.data["data"]
+    def _handle_device_report(self, payload: dict[str, Any]) -> None:
+        """Take this sensor's value from a panel report."""
         if self._json_key in payload:
             self._attr_native_value = payload[self._json_key]
             self.async_write_ha_state()

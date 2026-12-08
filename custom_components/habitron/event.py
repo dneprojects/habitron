@@ -7,18 +7,13 @@ from homeassistant.components.event import (
     EventDeviceClass,
     EventEntity,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import (
-    HbtnAreaMixin,
-    async_deviating_area,
-    async_known_unique_ids,
-    async_subscribe_member,
-    hbtn_device_info,
-)
+from ._helpers import NewEntityAreas, async_subscribe_member, hbtn_device_info
 from .const import EKEY_FINGER_EVENT_TYPES
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
@@ -42,8 +37,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     hbtn_rt = coordinator.router
 
-    # Stamp a deviating area only on first creation, so user moves survive reloads.
-    known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
+    areas = NewEntityAreas(hass, entry, Platform.EVENT)
 
     new_devices: list[EventEntity] = []
     for hbt_module in hbtn_rt.modules:
@@ -52,12 +46,7 @@ async def async_setup_entry(
                 pressed = InputPressed(
                     mod_input, hbt_module, coordinator, len(new_devices)
                 )
-                if pressed.unique_id not in known_unique_ids:
-                    pressed.set_initial_area(
-                        async_deviating_area(
-                            hass, hbtn_rt, mod_input.area, hbt_module.area
-                        )
-                    )
+                areas.add(pressed.unique_id, hbtn_rt, mod_input.area, hbt_module.area)
                 new_devices.append(pressed)
         if hbt_module.mod_type == "Fanekey":
             new_devices.append(
@@ -77,11 +66,12 @@ async def async_setup_entry(
                     )
                 )
 
+    areas.async_listen()
     if new_devices:
         async_add_entities(new_devices)
 
 
-class HbtnEvent(HbtnAreaMixin, CoordinatorEntity[HbtnCoordinator], EventEntity):
+class HbtnEvent(CoordinatorEntity[HbtnCoordinator], EventEntity):
     """Base representation of a Habitron event entity."""
 
     _attr_translation_key = "hbtn_event"

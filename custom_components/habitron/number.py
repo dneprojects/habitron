@@ -3,15 +3,13 @@
 from habitron_client import Dimmer, Module, SetValue
 
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.const import PERCENTAGE, Platform, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import (
-    HbtnAreaMixin,
-    async_deviating_area,
-    async_known_unique_ids,
+    NewEntityAreas,
     async_subscribe_member,
     habitron_command,
     hbtn_device_info,
@@ -29,8 +27,7 @@ async def async_setup_entry(
     """Add input_number for passed config_entry in HA."""
     coordinator = entry.runtime_data
     router = coordinator.router
-    # Stamp a deviating area only on first creation, so user moves survive reloads.
-    known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
+    areas = NewEntityAreas(hass, entry, Platform.NUMBER)
 
     new_devices: list[NumberEntity] = []
     for hbt_module in router.modules:
@@ -43,14 +40,10 @@ async def async_setup_entry(
                 analog = HbtnAnalogOutput(
                     analog_out, hbt_module, coordinator, len(new_devices)
                 )
-                if analog.unique_id not in known_unique_ids:
-                    analog.set_initial_area(
-                        async_deviating_area(
-                            hass, router, analog_out.area, hbt_module.area
-                        )
-                    )
+                areas.add(analog.unique_id, router, analog_out.area, hbt_module.area)
                 new_devices.append(analog)
 
+    areas.async_listen()
     if new_devices:
         async_add_entities(new_devices)
 
@@ -98,7 +91,7 @@ class HbtnSetTemperature(CoordinatorEntity[HbtnCoordinator], NumberEntity):
         self.async_write_ha_state()
 
 
-class HbtnAnalogOutput(HbtnAreaMixin, CoordinatorEntity[HbtnCoordinator], NumberEntity):
+class HbtnAnalogOutput(CoordinatorEntity[HbtnCoordinator], NumberEntity):
     """Representation of an analogue output number."""
 
     _attr_has_entity_name = True

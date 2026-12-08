@@ -628,25 +628,28 @@ async def test_voice_audio_chunk_logs_on_decode_error() -> None:
         )
 
 
-async def test_voice_audio_chunk_handles_queue_full() -> None:
-    """A full queue is logged but does not raise."""
+async def test_voice_audio_chunk_handles_queue_full(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Chunks for a full queue are dropped with one warning per run."""
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
+    queue: asyncio.Queue[bytes | None] = asyncio.Queue(1)
+    queue.put_nowait(b"first")
+    provider.voice_pipelines["touch_1"] = {"queue": queue}
+    chunk = {
+        "id": 1,
+        "type": "habitron/voice_audio_chunk",
+        "payload": base64.b64encode(b"chunk").decode("ascii"),
+    }
 
-    full_queue = MagicMock()
-    full_queue.put = AsyncMock(side_effect=asyncio.QueueFull())
-    provider.voice_pipelines["touch_1"] = {"queue": full_queue}
-    await handlers["voice_audio_chunk"](
-        provider.hass,
-        conn,
-        {
-            "id": 1,
-            "type": "habitron/voice_audio_chunk",
-            "payload": base64.b64encode(b"chunk").decode("ascii"),
-        },
-    )
+    await handlers["voice_audio_chunk"](provider.hass, conn, chunk)
+    await handlers["voice_audio_chunk"](provider.hass, conn, chunk)
+
+    assert queue.get_nowait() == b"first"
+    assert caplog.text.count("Audio queue full") == 1
 
 
 # ---------- voice_pipeline_abort ----------
@@ -705,6 +708,26 @@ async def test_voice_pipeline_end_puts_none_on_queue() -> None:
         {"id": 1, "type": "habitron/voice_pipeline_end"},
     )
     assert await queue.get() is None
+
+
+async def test_voice_pipeline_end_gets_into_a_full_queue() -> None:
+    """The end marker replaces a chunk the stopped run will never read."""
+    provider = _make_provider()
+    handlers = _registered_handlers(provider)
+    conn = _make_connection()
+    provider.active_ws_connections["touch_1"] = conn
+    queue: asyncio.Queue[bytes | None] = asyncio.Queue(1)
+    queue.put_nowait(b"chunk")
+    provider.voice_pipelines["touch_1"] = {"queue": queue}
+
+    await handlers["voice_pipeline_end"](
+        provider.hass,
+        conn,
+        {"id": 1, "type": "habitron/voice_pipeline_end"},
+    )
+
+    assert queue.get_nowait() is None
+    conn.send_result.assert_called_with(1)
 
 
 async def test_voice_pipeline_end_acks_for_inactive_pipeline() -> None:
@@ -769,6 +792,28 @@ async def test_webrtc_answer_sets_future_result() -> None:
     assert fut.result() == "answer-sdp"
 
 
+async def test_webrtc_answer_without_sdp_fails_the_offer() -> None:
+    """A panel that cannot answer ends the negotiation at once."""
+    provider = _make_provider()
+    handlers = _registered_handlers(provider)
+    conn = _make_connection()
+    provider.active_ws_connections["touch_1"] = conn
+    fut: asyncio.Future = asyncio.Future()
+    provider.webrtc_futures["sess-1"] = fut
+    await handlers["webrtc_answer"](
+        provider.hass,
+        conn,
+        {
+            "id": 1,
+            "type": "habitron/webrtc_answer",
+            "session_id": "sess-1",
+            "sdp": None,
+            "stream_name": "touch_1",
+        },
+    )
+    assert isinstance(fut.exception(), HomeAssistantError)
+
+
 async def test_webrtc_answer_unknown_session_is_logged_not_raised() -> None:
     """An answer for an unknown session is logged but does not raise."""
     provider = _make_provider()
@@ -813,6 +858,22 @@ async def test_webrtc_candidate_forwards_to_send_message_when_callback_known() -
         },
     )
     sent.assert_called()
+
+
+async def test_webrtc_candidate_may_leave_out_its_fields() -> None:
+    """A candidate without the optional fields passes the schema and is sent."""
+    provider = _make_provider()
+    handlers = _registered_handlers(provider)
+    _, schema = provider.hass.data["websocket_api"]["habitron/webrtc_candidate"]
+    conn = _make_connection()
+    provider.active_ws_connections["touch_1"] = conn
+    sent = MagicMock()
+    provider.webrtc_send_message_callbacks["sess-1"] = sent
+
+    msg = schema({"id": 1, "type": "habitron/webrtc_candidate", "session_id": "sess-1"})
+    await handlers["webrtc_candidate"](provider.hass, conn, msg)
+
+    assert sent.call_args.args[0].candidate.candidate is None
 
 
 async def test_webrtc_candidate_queues_when_no_callback() -> None:
@@ -1171,25 +1232,26 @@ async def test_media_previous_track_player_exception_returns_failure() -> None:
 # ---------- report_state ----------
 
 
-async def test_report_state_fires_bus_event_and_records_version() -> None:
-    """report_state records the client version and fires a habitron event."""
+async def test_report_state_signals_sensors_and_records_version() -> None:
+    """report_state records the client version and passes the report on."""
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
     mod = MagicMock()
     provider.module_by_stream = MagicMock(return_value=mod)
-    await handlers["report_state"](
-        provider.hass,
-        conn,
-        {
-            "id": 1,
-            "type": "habitron/report_state",
-            "payload": {"version": "1.2.3", "battery_level": 80},
-        },
-    )
+    payload = {"version": "1.2.3", "battery_level": 80}
+    with patch(
+        "custom_components.habitron.ws_provider.handlers.async_dispatcher_send"
+    ) as send:
+        await handlers["report_state"](
+            provider.hass,
+            conn,
+            {"id": 1, "type": "habitron/report_state", "payload": payload},
+        )
     assert mod.client_version == "1.2.3"
-    provider.hass.bus.async_fire.assert_called()
+    send.assert_any_call(provider.hass, "habitron_device_report_touch_1", payload)
+    provider.hass.bus.async_fire.assert_not_called()
 
 
 async def test_report_state_without_version_keeps_the_reported_one() -> None:
@@ -1215,7 +1277,6 @@ async def test_report_state_without_version_keeps_the_reported_one() -> None:
     )
 
     assert mod.client_version == "1.2.9"
-    provider.hass.bus.async_fire.assert_called()
 
 
 async def test_register_stream_without_version_keeps_the_reported_one() -> None:
@@ -1241,19 +1302,22 @@ async def test_register_stream_without_version_keeps_the_reported_one() -> None:
     assert mod.client_version == "1.2.9"
 
 
-async def test_report_state_without_matching_module_just_fires() -> None:
-    """If get_module_by_stream returns None the bus event still fires."""
+async def test_report_state_without_matching_module_still_signals() -> None:
+    """Without a matching module the report is passed on all the same."""
     provider = _make_provider()
     handlers = _registered_handlers(provider)
     conn = _make_connection()
     provider.active_ws_connections["touch_1"] = conn
     provider.module_by_stream = MagicMock(return_value=None)
-    await handlers["report_state"](
-        provider.hass,
-        conn,
-        {"id": 1, "type": "habitron/report_state", "payload": {}},
-    )
-    provider.hass.bus.async_fire.assert_called()
+    with patch(
+        "custom_components.habitron.ws_provider.handlers.async_dispatcher_send"
+    ) as send:
+        await handlers["report_state"](
+            provider.hass,
+            conn,
+            {"id": 1, "type": "habitron/report_state", "payload": {}},
+        )
+    send.assert_called_once_with(provider.hass, "habitron_device_report_touch_1", {})
 
 
 # ---------- Error paths (unknown client) ----------

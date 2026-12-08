@@ -24,7 +24,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from ..const import DOMAIN
-from .provider import SIGNAL_CLIENT_CHANGED, loaded_providers
+from .provider import SIGNAL_CLIENT_CHANGED, SIGNAL_DEVICE_REPORT, loaded_providers
 from .voice_pipeline import run_voice_pipeline
 from .wake_word_samples import SAMPLE_ID_PATTERN, sample_folder, store_sample
 
@@ -274,7 +274,11 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             except TypeError, ValueError:
                 _LOGGER.error("Failed to decode base64 audio chunk for %s", stream_name)
             except asyncio.QueueFull:
-                _LOGGER.warning("Audio queue full for %s, dropping chunk", stream_name)
+                if not pipeline_data.get("dropping"):
+                    pipeline_data["dropping"] = True
+                    _LOGGER.warning(
+                        "Audio queue full for %s, dropping chunks", stream_name
+                    )
         # No result message is sent back for chunks to minimize overhead
 
     @websocket_api.websocket_command(
@@ -327,7 +331,10 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
                 "Received end signal, putting None in audio queue for %s",
                 stream_name,
             )
-            await queue.put(None)
+            # A full queue would block here: the run no longer reads its audio.
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(None)
         connection.send_result(msg["id"])  # Acknowledge command
 
     @websocket_api.websocket_command(
@@ -476,7 +483,11 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         # Find the corresponding future and set the result
         if (fut := provider.webrtc_futures.get(session_id)) and not fut.done():
             _LOGGER.debug("Received WebRTC answer for session %s", session_id)
-            fut.set_result(msg["sdp"])
+            if (sdp := msg["sdp"]) is None:
+                # The panel could not answer: fail now instead of at the timeout.
+                fut.set_exception(HomeAssistantError("Panel sent no answer"))
+            else:
+                fut.set_result(sdp)
         else:
             _LOGGER.warning(
                 "Received WebRTC answer for unknown or completed session %s",
@@ -488,9 +499,11 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         {
             probatio.Required("type"): "habitron/webrtc_candidate",
             probatio.Required("session_id"): str,
-            probatio.Optional("candidate"): probatio.Any(str, None),
-            probatio.Optional("sdp_mid"): probatio.Any(str, None),
-            probatio.Optional("sdp_m_line_index"): probatio.Any(int, None),
+            probatio.Optional("candidate", default=None): probatio.Any(str, None),
+            probatio.Optional("sdp_mid", default=None): probatio.Any(str, None),
+            probatio.Optional("sdp_m_line_index", default=None): probatio.Any(
+                int, None
+            ),
         }
     )
     @websocket_api.async_response
@@ -753,11 +766,8 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
             module.client_version = fw_version
             async_dispatcher_send(hass, SIGNAL_CLIENT_CHANGED.format(stream_name))
 
-        # Fire an event so sensors can listen to it and update their state
-        hass.bus.async_fire(
-            "habitron_device_update",
-            {"stream_name": stream_name, "data": payload},
-        )
+        # A dispatcher signal, not a bus event: the recorder stores every bus event.
+        async_dispatcher_send(hass, SIGNAL_DEVICE_REPORT.format(stream_name), payload)
 
         connection.send_result(msg["id"])
 

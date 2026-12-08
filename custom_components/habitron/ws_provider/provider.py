@@ -53,6 +53,7 @@ DATA_PROVIDERS: HassKey[list[HabitronWebRTCProvider]] = HassKey(
 DATA_HANDLERS_REGISTERED: HassKey[bool] = HassKey(f"{DOMAIN}_ws_handlers")
 SIGNAL_CLIENT_CHANGED = f"{DOMAIN}_client_changed_{{}}"
 SIGNAL_WAKE_WORDS = f"{DOMAIN}_wake_words_{{}}"
+SIGNAL_DEVICE_REPORT = f"{DOMAIN}_device_report_{{}}"
 
 
 def loaded_providers(hass: HomeAssistant) -> list[HabitronWebRTCProvider]:

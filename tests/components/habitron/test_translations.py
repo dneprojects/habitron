@@ -1,4 +1,4 @@
-"""The translations use the placeholders strings.json defines."""
+"""The translations match strings.json and are complete."""
 
 from collections.abc import Iterator
 import json
@@ -39,3 +39,18 @@ def test_translation_placeholders_match_strings(lang: str) -> None:
         if source[key] != translated[key]
     }
     assert differing == {}
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_translations_cover_strings(lang: str) -> None:
+    """A key missing in a translation shows a fallback name in the UI."""
+    source = _placeholders(COMPONENT / "strings.json")
+    translated = _placeholders(COMPONENT / "translations" / f"{lang}.json")
+    assert sorted(source.keys() ^ translated.keys()) == []
+
+
+@pytest.mark.parametrize("lang", ["en", "de"])
+def test_translations_have_no_references(lang: str) -> None:
+    """Only core's build resolves [%key:...%]; a custom component shows it as is."""
+    text = (COMPONENT / "translations" / f"{lang}.json").read_text(encoding="utf-8")
+    assert "[%key:" not in text

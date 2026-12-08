@@ -4,6 +4,40 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.4.10b4
+
+Fixes from a review against the core PR #174185 review comments.
+
+- `HbtnClimate`: the humidity sensor is found by name; the Mini has air
+  quality at index 3.
+- Translations: `module_health` added to en.json; `discovery_confirm` step and
+  `flow_title` added. en.json and de.json no longer contain `[%key:…]`
+  references, which only core's translation build resolves; a custom component
+  shows them literally. `test_translations.py` checks equal key sets and no
+  references.
+- Reconfigure: `async_update_and_abort`; the update listener reloads a loaded
+  entry, an entry without listener (setup retry) gets `async_schedule_reload`.
+  `async_update_reload_and_abort` reloaded twice and logged a report_usage.
+- `_helpers.NewEntityAreas` replaces `HbtnAreaMixin` and
+  `async_known_unique_ids` on all platforms (sensor's own copy too): the
+  deviating area is stamped on registry creation, so a disabled-by-default
+  entity gets it; deleted entities count as known, so their restored area
+  stays; `propagate` (switch) moves hidden same-named device entities along.
+- `HbtnState` subscribes to its member: `router.states[1]` changes on polls
+  without a CRC change.
+- `habitron/report_state` sends the dispatcher signal
+  `habitron_device_report_<stream>` instead of the bus event
+  `habitron_device_update`; the recorder stored every report.
+- `habitron/webrtc_candidate`: optional fields default to None.
+  `habitron/webrtc_answer` with `sdp: None` fails the offer at once.
+- `habitron/voice_pipeline_end` drops one queued chunk if the queue is full,
+  instead of blocking on `put`; a full queue warns once per run.
+- `respond_no_text_recognized`: the text comes from
+  `exceptions.not_understood` in the language of the run (`RUN_START` data,
+  English fallback); the task is cancelled when the entity is removed.
+- Not changed: a hub without LAN MAC is still accepted for a bound entry (test
+  `hub-without-mac`).
+
 ## v3.4.10b3
 
 - `wake_word_samples.store_sample`: a clip with `meta.kind == "near_miss"`

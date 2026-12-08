@@ -600,9 +600,15 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 elif not _is_same_hub(self.hass, existing, unique_id):
                     return self.async_abort(reason="unique_id_mismatch")
                 else:
-                    return self.async_update_reload_and_abort(
+                    result = self.async_update_and_abort(
                         existing, data_updates=user_input
                     )
+                    # A loaded entry reloads by its update listener; one in retry has none.
+                    if not existing.update_listeners:
+                        self.hass.config_entries.async_schedule_reload(
+                            existing.entry_id
+                        )
+                    return result
 
         return self.async_show_form(
             step_id="reconfigure",

@@ -13,14 +13,13 @@ from homeassistant.components.cover import (
     CoverEntity,
     CoverEntityFeature,
 )
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import (
-    HbtnAreaMixin,
-    async_deviating_area,
-    async_known_unique_ids,
+    NewEntityAreas,
     async_subscribe_member,
     habitron_command,
     hbtn_device_info,
@@ -40,8 +39,7 @@ async def async_setup_entry(
     """Add covers for passed config_entry in HA."""
     coordinator = entry.runtime_data
     router = coordinator.router
-    # Stamp a deviating area only on first creation, so user moves survive reloads.
-    known_unique_ids = async_known_unique_ids(hass, entry.entry_id)
+    areas = NewEntityAreas(hass, entry, Platform.COVER)
 
     new_devices: list[CoverEntity] = []
     for hbt_module in router.modules:
@@ -57,17 +55,15 @@ async def async_setup_entry(
                 cover = HbtnBlind(mod_cover, hbt_module, coordinator, len(new_devices))
             if cover is None:
                 continue
-            if cover.unique_id not in known_unique_ids:
-                cover.set_initial_area(
-                    async_deviating_area(hass, router, mod_cover.area, hbt_module.area)
-                )
+            areas.add(cover.unique_id, router, mod_cover.area, hbt_module.area)
             new_devices.append(cover)
 
+    areas.async_listen()
     if new_devices:
         async_add_entities(new_devices)
 
 
-class HbtnShutter(HbtnAreaMixin, CoordinatorEntity[HbtnCoordinator], CoverEntity):
+class HbtnShutter(CoordinatorEntity[HbtnCoordinator], CoverEntity):
     """Representation of a shutter cover."""
 
     _attr_has_entity_name = True

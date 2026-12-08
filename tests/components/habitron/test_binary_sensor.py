@@ -151,6 +151,22 @@ def test_hbtn_state_reflects_flag_value() -> None:
     assert entity.is_on is True
 
 
+async def test_hbtn_state_follows_its_member(hass: HomeAssistant) -> None:
+    """A state the poll refreshes is written without a module change."""
+    router = Router(uid="ROUTER-1")
+    state = Flag(name="Mirror started", nmbr=1, idx=1, value=1)
+    entity = HbtnState(state, router, MagicMock(), 0)
+    entity.hass = hass
+    _stub_write(entity)
+    await entity.async_added_to_hass()
+
+    state.value = 0
+    state.notify()
+
+    entity.async_write_ha_state.assert_called_once()
+    assert entity.is_on is False
+
+
 # ---------------------------------------------------------------------------
 # ModuleHealthSensor (per-module operate-mode faults)
 # ---------------------------------------------------------------------------
