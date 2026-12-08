@@ -1018,7 +1018,7 @@ def _model() -> tuple[Router, SmartHub]:
         pytest.param("MOD-1_temperature", "21.5", "°C", id="polled-module"),
         pytest.param("rt_1_voltage_0", "5.0", "V", id="router"),
         pytest.param(f"{MOCK_UID}_memory_usage", "40.0", "%", id="hub-memory"),
-        pytest.param(f"{MOCK_UID}_cpu_frequency", "1500", "MHz", id="hub-cpu-freq"),
+        pytest.param(f"{MOCK_UID}_cpu_frequency", "1.5", "GHz", id="hub-cpu-freq"),
     ],
 )
 async def test_sensors_start_with_the_model_value(

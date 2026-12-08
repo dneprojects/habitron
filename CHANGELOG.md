@@ -4,6 +4,7 @@ User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
 ## v3.4.10b5
+- Beta. Changed: the hub's CPU frequency shows in GHz with one decimal on new installations.
 - Beta. Changed: routine panel, media and camera messages log at debug level instead of info.
 
 ## v3.4.10b4

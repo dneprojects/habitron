@@ -8,6 +8,9 @@ rationale and implementation detail for each release.
 
 Cleanup from the core review learnings.
 
+- CPU frequency suggests GHz with display precision 1. HA keeps the unit an
+  existing entity was registered with, so only new entities change; users of
+  the old Hz version set the unit in the entity settings.
 - Dead code removed: `HbtnCoordinator.rtr_id`, `previous_devices`, `config`,
   `manufacturer`, `online` (also in diagnostics), `async_update`,
   `get_version`; `RESTART_RTR`, `FILE_MOD_NMBR`, `_MOD_FILE_SCHEMA`; the
