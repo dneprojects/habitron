@@ -4,6 +4,10 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.5.0
+
+Stable release of 3.4.10b1–b6, no code changes since b6.
+
 ## v3.4.10b6
 
 Decisions from the review (1, 2, 4); 3 waits for 3.4.10 stable.

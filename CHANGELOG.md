@@ -3,6 +3,17 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.5.0
+- New: SC Touch panels learn from their wake word runs and can store their wake word clips in `config/habitron/wakeword` (SC Touch app 1.5.6 or later).
+- Changed: a voice run without recognized text no longer asks again; "not understood" is spoken in the assistant's language.
+- Changed: translated names for unnamed outputs, sensors, covers, SMS targets and the panels' battery and temperature sensors; entity IDs and own names stay.
+- Changed: host and token are changed with "Reconfigure" only; the token is hidden and can be removed.
+- Fixed: the Smart Controller Mini climate entity showed air quality as humidity.
+- Fixed: climate and setpoint number stay in step.
+- Fixed: panel battery and temperature reports filled the recorder database.
+- Fixed: camera streams and snapshots with incomplete or missing panel answers.
+- Fixed: missing setup texts and rooms of disabled entities.
+
 ## v3.4.10b6
 - Beta. Changed: sensors, outputs, covers and SMS targets without a name on the bus get translated names, e.g. "Ausgang 3", "Strom Kanal 2", "Spannung 24V"; temperature, humidity and illuminance take Home Assistant's own name. Entity IDs and names set by the user stay.
 - Beta. Changed: host and token are changed with "Reconfigure" only; the options keep the SC Touch users. The token is hidden, an empty field keeps it, "Remove token" deletes it.
