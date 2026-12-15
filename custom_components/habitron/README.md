@@ -82,7 +82,7 @@ Based on the first temperature setpoint and the sensor temperature, a climate co
 
 ### Notify
 
-Each Smart Controller offers messages to be shown on the display. In order to initiate these, e.g. by an automation, a notify entity is exposed to Home Assistant. If a Smart GSM module is available, notify entities will be generated for each sms number configured on the module.
+Each Smart Controller offers messages to be shown on the display. In order to initiate these, e.g. by an automation, a notify entity is exposed to Home Assistant. If a Smart Com G module is available, notify entities will be generated for each sms number configured on the module.
 
 ### Diagnostic values
 

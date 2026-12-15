@@ -42,7 +42,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.translation import async_get_translations
 
 from ._helpers import hbtn_device_info
-from .const import DOMAIN, SIGNAL_SATELLITE_LISTENING
+from .const import DOMAIN, SIGNAL_SATELLITE_LISTENING, TYPE_TOUCH
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .ws_provider import HabitronWebRTCProvider
 from .ws_provider.entity import HbtnPanelEntity
@@ -95,8 +95,7 @@ async def async_setup_entry(
     new_devices = [
         HbtnAssistSat(hbt_module, provider)
         for hbt_module in hbtn_rt.modules
-        if isinstance(hbt_module, SmartController)
-        and hbt_module.mod_type == "Smart Controller Touch"
+        if isinstance(hbt_module, SmartController) and hbt_module.typ == TYPE_TOUCH
     ]
 
     if new_devices:

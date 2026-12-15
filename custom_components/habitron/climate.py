@@ -16,8 +16,13 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import async_subscribe_member, habitron_command, hbtn_device_info
-from .const import DOMAIN
+from ._helpers import (
+    async_subscribe_member,
+    habitron_command,
+    hbtn_device_info,
+    is_controller,
+)
+from .const import DOMAIN, TYPE_SENSOR
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
@@ -43,9 +48,7 @@ async def async_setup_entry(
 
     new_devices = []
     for hbt_module in coordinator.router.modules:
-        if (hbt_module.mod_type[:16] == "Smart Controller") or (
-            hbt_module.mod_type == "Smart Sensor"
-        ):
+        if is_controller(hbt_module.typ) or hbt_module.typ == TYPE_SENSOR:
             new_devices.append(HbtnClimate(hbt_module, coordinator, 0))
 
             if hbt_module.typ[0] == 1:

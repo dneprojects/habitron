@@ -34,7 +34,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
-from ..const import DOMAIN
+from ..const import DOMAIN, TYPE_TOUCH
 from .binding import PanelBindings
 
 if TYPE_CHECKING:
@@ -104,8 +104,7 @@ class HabitronWebRTCProvider:
             {
                 f"{slugify(module.name)}_{module.addr}"
                 for module in self.rtr.modules
-                if isinstance(module, SmartController)
-                and module.mod_type == "Smart Controller Touch"
+                if isinstance(module, SmartController) and module.typ == TYPE_TOUCH
             }
         )
 
@@ -114,8 +113,7 @@ class HabitronWebRTCProvider:
         return {
             f"{slugify(module.name)}_{module.addr}": module
             for module in self.rtr.modules
-            if isinstance(module, SmartController)
-            and module.mod_type == "Smart Controller Touch"
+            if isinstance(module, SmartController) and module.typ == TYPE_TOUCH
         }
 
     def module_by_stream(self, stream_name: str) -> SmartController | None:

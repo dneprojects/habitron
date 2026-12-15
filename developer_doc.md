@@ -4,6 +4,18 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## Unreleased
+
+- Module product names, as in the Smart Hub (8d39d01) and habitron_client
+  (fb0553c, unreleased): `MODULE_MODELS` now covers every type, so the device
+  model no longer depends on the library's `mod_type`. Unmapped types (e.g.
+  FanMatrix 1e 28) keep `mod_type`.
+- Platforms pick modules by type code, not by `mod_type`: `const.TYPE_TOUCH`,
+  `TYPE_COMPACT`, `TYPE_SENSOR`, `TYPE_COM_E`, and `_helpers.is_controller(typ)`
+  (01 xx or 32 01, the former "Smart Controller" prefix incl. Mini). The
+  integration therefore runs with habitron_client 2.7.4 and with the renamed
+  library alike.
+
 ## v3.5.0
 
 Stable release of 3.4.10b1–b6, no code changes since b6.

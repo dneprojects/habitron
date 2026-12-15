@@ -20,12 +20,13 @@ from ._helpers import (
     async_subscribe_member,
     habitron_command,
 )
+from .const import TYPE_COMPACT, TYPE_TOUCH
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
 
-# Module types carrying RGB colour LEDs: Smart Controller Touch and Mini.
-COLOR_LED_TYPES = (b"\x01\x04", b"\x32\x01")
+# Module types carrying RGB colour LEDs: Smart Controller Touch and Compact.
+COLOR_LED_TYPES = (TYPE_TOUCH, TYPE_COMPACT)
 
 
 async def async_setup_entry(

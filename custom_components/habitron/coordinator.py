@@ -75,6 +75,11 @@ MANUFACTURER = "Habitron GmbH"
 
 # Product names shown as device model, by type code; other types keep ``mod_type``.
 MODULE_MODELS: dict[bytes, str] = {
+    b"\x01\x01": "Smart Controller XL-1",
+    b"\x01\x02": "Smart Controller XL-2",
+    b"\x01\x03": "Smart Controller XL-2 (IO II)",
+    b"\x01\x04": "Smart Controller Touch",
+    b"\x32\x01": "Smart Controller Compact",
     b"\x0a\x01": "Smart Out R",
     b"\x0a\x32": "Smart Out R-1",
     b"\x0a\x33": "Smart Out R-2",
@@ -83,6 +88,14 @@ MODULE_MODELS: dict[bytes, str] = {
     b"\x0b\x1e": "Smart In 24",
     b"\x0b\x1f": "Smart In 24-1",
     b"\x0b\x01": "Smart In 230",
+    b"\x0a\x14": "Smart Dim",
+    b"\x0a\x15": "Smart Dim-1",
+    b"\x0a\x16": "Smart Dim-2",
+    b"\x14\x01": "Smart Nature",
+    b"\x32\x28": "Smart Sensor",
+    b"\x50\x64": "Smart Detect 180",
+    b"\x50\x66": "Smart Detect 180-2",
+    b"\x50\x65": "Smart Detect 360",
     b"\x1e\x01": "Smart Com E",
     b"\x1e\x03": "Smart Com G",
     b"\x1e\x04": "Smart Com M",

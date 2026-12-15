@@ -38,6 +38,7 @@ def _make_touch_module(uid: str = "MOD-T") -> MagicMock:
     mod.uid = uid
     mod.name = "Touch 1"
     mod.mod_type = "Smart Controller Touch"
+    mod.typ = b"\x01\x04"
     mod.stream_name = "touch_1_5"
     return mod
 
@@ -841,7 +842,8 @@ async def test_async_setup_entry_adds_player_for_touch_module(
     """async_setup_entry adds one HbtnMediaPlayer per Smart Controller Touch."""
     touch = _make_touch_module()
     other = MagicMock()
-    other.mod_type = "Smart Controller"
+    other.mod_type = "Smart Controller XL-2"
+    other.typ = b"\x01\x02"
     coordinator = MagicMock()
     coordinator.router.modules = [touch, other]
     coordinator.ws_provider = _make_provider()

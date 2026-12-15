@@ -13,7 +13,7 @@ from .coordinator import HabitronConfigEntry, HbtnCoordinator
 PARALLEL_UPDATES = 1
 
 # Module types whose display is driven by the bus ``send_message_text``
-# command: the Smart Controllers, incl. Smart Touch (b"\x01\x04").
+# command: the Smart Controllers XL-2, Touch and Compact.
 DISPLAY_TYPES = (b"\x01\x02", b"\x01\x03", b"\x01\x04", b"\x32\x01")
 
 

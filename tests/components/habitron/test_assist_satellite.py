@@ -19,6 +19,7 @@ def _make_touch_module(uid: str = "MOD-T", version: str = "1.5.0") -> MagicMock:
     mod.client_version = version
     mod.name = "Touch 1"
     mod.mod_type = "Smart Controller Touch"
+    mod.typ = b"\x01\x04"
     mod.stream_name = "touch_1_5"
     return mod
 
@@ -307,7 +308,8 @@ async def test_async_setup_entry_creates_satellite_per_touch_module(
     """async_setup_entry adds one HbtnAssistSat per Smart Controller Touch."""
     touch = _make_touch_module()
     other = MagicMock()
-    other.mod_type = "Smart Controller"
+    other.mod_type = "Smart Controller XL-2"
+    other.typ = b"\x01\x02"
     provider = _make_provider()
     coordinator = MagicMock()
     coordinator.router.modules = [touch, other]

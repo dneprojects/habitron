@@ -514,6 +514,10 @@ async def test_setup_polls_the_bus_and_the_host_once(
         (b"\x0a\x1e", "Smart IO 2", "Smart IO Mini"),
         (b"\x1e\x01", "Fanekey", "Smart Com E"),
         (b"\x01\x04", "Smart Controller Touch", "Smart Controller Touch"),
+        (b"\x32\x01", "Smart Controller Mini", "Smart Controller Compact"),
+        (b"\x01\x03", "Smart Controller XL-2 (LE2)", "Smart Controller XL-2 (IO II)"),
+        (b"\x0a\x14", "Smart Dimm", "Smart Dim"),
+        (b"\x1e\x28", "FanMatrix", "FanMatrix"),
     ],
 )
 async def test_module_device_shows_the_product_name(

@@ -16,7 +16,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import HabitronEntity, NewEntityAreas, hbtn_device_info
-from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, SIGNAL_SATELLITE_LISTENING
+from .const import (
+    CONF_ENTRY_TYPE,
+    ENTRY_TYPE_SEA,
+    SIGNAL_SATELLITE_LISTENING,
+    TYPE_TOUCH,
+)
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_BINARY_SENSORS, SeaBinarySensor, SeaConfigEntry
 
@@ -62,7 +67,7 @@ async def async_setup_entry(
                 new_devices.append(
                     RainSensor(mod_sensor, hbt_module, coordinator, len(new_devices))
                 )
-        if hbt_module.mod_type == "Smart Controller Touch":
+        if hbt_module.typ == TYPE_TOUCH:
             new_devices.append(ListeningStatusSensor(hbt_module))
         new_devices.append(
             ModuleHealthSensor(hbt_module, coordinator, len(new_devices))

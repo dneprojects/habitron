@@ -30,7 +30,7 @@ from homeassistant.util.hass_dict import HassKey
 
 from ._axml import read_apk_version_name
 from ._helpers import hbtn_device_info
-from .const import DOMAIN
+from .const import DOMAIN, TYPE_TOUCH
 from .coordinator import HabitronConfigEntry, HbtnCoordinator, HbtnFirmwareCoordinator
 from .ws_provider.provider import SIGNAL_CLIENT_CHANGED
 
@@ -76,7 +76,7 @@ async def async_setup_entry(
     for hbt_module in hbtn_rt.modules:
         new_devices.append(HbtnModuleUpdate(hbt_module, fw_coord, len(new_devices)))
 
-        if hbt_module.typ == b"\x01\x04":
+        if hbt_module.typ == TYPE_TOUCH:
             _LOGGER.debug("Creating SCTouchAppUpdate for %s", hbt_module.uid)
             new_devices.append(SCTouchAppUpdate(hbt_module, coordinator))
 

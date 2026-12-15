@@ -20,8 +20,13 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import async_subscribe_member, habitron_command, hbtn_device_info
-from .const import ATTR_MESSAGE_ID, CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
+from ._helpers import (
+    async_subscribe_member,
+    habitron_command,
+    hbtn_device_info,
+    is_controller,
+)
+from .const import ATTR_MESSAGE_ID, CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA, TYPE_TOUCH
 from .coordinator import HabitronConfigEntry, HbtnCoordinator, LoggingLevels
 from .sea import SEA_SELECTS, SeaConfigEntry, SeaSelect
 from .ws_provider import HabitronWebRTCProvider
@@ -81,10 +86,7 @@ async def async_setup_entry(
 
     new_devices: list[SelectEntity] = []
     for hbt_module in router.modules:
-        if (
-            isinstance(hbt_module, SmartController)
-            and hbt_module.mod_type == "Smart Controller Touch"
-        ):
+        if isinstance(hbt_module, SmartController) and hbt_module.typ == TYPE_TOUCH:
             new_devices.append(HbtnAssistPipelineSelect(hass, hbt_module))
             new_devices.append(HbtnVadSensitivitySelect(hass, hbt_module))
             if coordinator.ws_provider is not None:
@@ -93,7 +95,7 @@ async def async_setup_entry(
                 )
         if hbt_module.messages:
             new_devices.append(HbtnStoredMessageSelect(hbt_module, coordinator))
-        if hbt_module.mod_type[:16] == "Smart Controller" and hbt_module.group != 0:
+        if is_controller(hbt_module.typ) and hbt_module.group != 0:
             # Per group, on the controllers; group 0 already sits on the router.
             for mode_cls in (HbtnSelectDaytimeMode, HbtnSelectAlarmMode):
                 new_devices.append(

@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## Unreleased
+- Changed: every module shows its product name as device model (e.g. Smart Controller Compact, Smart Dim, Smart Com E).
+
 ## v3.5.0
 - New: SC Touch panels learn from their wake word runs and can store their wake word clips in `config/habitron/wakeword` (SC Touch app 1.5.6 or later).
 - Changed: a voice run without recognized text no longer asks again; "not understood" is spoken in the assistant's language.

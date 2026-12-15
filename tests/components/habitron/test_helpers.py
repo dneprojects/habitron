@@ -14,6 +14,7 @@ from pytest_homeassistant.common import MockConfigEntry
 from custom_components.habitron._helpers import (
     NewEntityAreas,
     async_show_on_display,
+    is_controller,
     selected_message_id,
 )
 from custom_components.habitron.const import ATTR_MESSAGE_ID, DOMAIN
@@ -253,3 +254,20 @@ async def test_show_on_display_without_a_text_entity_raises() -> None:
 
     assert err.value.translation_key == "no_display_entity"
     hass.services.async_call.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("typ", "expected"),
+    [
+        (b"\x01\x01", True),  # XL-1
+        (b"\x01\x03", True),  # XL-2 (IO II)
+        (b"\x01\x04", True),  # Touch
+        (b"\x32\x01", True),  # Compact
+        (b"\x32\x28", False),  # Smart Sensor
+        (b"\x0a\x01", False),  # Smart Out R
+        (b"\x1e\x01", False),  # Smart Com E
+    ],
+)
+def test_is_controller(typ: bytes, expected: bool) -> None:
+    """Every Smart Controller is recognised by its type code alone."""
+    assert is_controller(typ) is expected

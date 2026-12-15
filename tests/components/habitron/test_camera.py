@@ -22,6 +22,7 @@ def _make_touch_module(uid: str = "MOD-T", stream: str = "touch_1") -> MagicMock
     mod.uid = uid
     mod.name = "Touch 1"
     mod.mod_type = "Smart Controller Touch"
+    mod.typ = b"\x01\x04"
     mod.stream_name = stream
     return mod
 
@@ -162,7 +163,8 @@ async def test_async_setup_entry_adds_camera_for_touch_module(
     """async_setup_entry adds one HbtnCam per Smart Controller Touch."""
     touch = _make_touch_module()
     other = MagicMock()
-    other.mod_type = "Smart Controller"
+    other.mod_type = "Smart Controller XL-2"
+    other.typ = b"\x01\x02"
     coordinator = MagicMock()
     coordinator.router.modules = [touch, other]
     coordinator.ws_provider = _make_provider()
@@ -198,7 +200,8 @@ async def test_async_setup_entry_logs_when_no_touch_modules(
 ) -> None:
     """When no Touch modules are present, no entities are added."""
     other = MagicMock()
-    other.mod_type = "Smart Output"
+    other.mod_type = "Smart Out R"
+    other.typ = b"\x0a\x01"
     coordinator = MagicMock()
     coordinator.router.modules = [other]
     coordinator.ws_provider = _make_provider()

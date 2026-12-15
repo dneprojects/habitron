@@ -22,7 +22,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import ATTR_MESSAGE_ID, DOMAIN
+from .const import ATTR_MESSAGE_ID, DOMAIN, TYPE_COMPACT
+
+
+def is_controller(typ: bytes) -> bool:
+    """Return True for every Smart Controller: XL, Touch and Compact."""
+    return typ[:1] == b"\x01" or typ == TYPE_COMPACT
 
 
 def habitron_command[_E: Entity, **_P, _R](

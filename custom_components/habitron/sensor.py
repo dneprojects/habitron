@@ -40,7 +40,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import NewEntityAreas, async_subscribe_member, hbtn_device_info
-from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA
+from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, TYPE_TOUCH
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_SENSORS, SeaConfigEntry, SeaSensor
 from .ws_provider.provider import SIGNAL_DEVICE_REPORT
@@ -94,10 +94,7 @@ async def async_setup_entry(
         )
 
     for hbt_module in hbtn_rt.modules:
-        if (
-            isinstance(hbt_module, SmartController)
-            and hbt_module.mod_type == "Smart Controller Touch"
-        ):
+        if isinstance(hbt_module, SmartController) and hbt_module.typ == TYPE_TOUCH:
             new_devices.extend(
                 HabitronClientSensor(hbt_module, description)
                 for description in CLIENT_SENSOR_DESCRIPTIONS

@@ -12,8 +12,14 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import HabitronEntity, NewEntityAreas, habitron_command, hbtn_device_info
-from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
+from ._helpers import (
+    HabitronEntity,
+    NewEntityAreas,
+    habitron_command,
+    hbtn_device_info,
+    is_controller,
+)
+from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA, TYPE_TOUCH
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_SWITCHES, SeaConfigEntry, SeaSwitch
 
@@ -51,7 +57,7 @@ async def async_setup_entry(
         for led in module.leds:
             if led.type != 0:
                 continue
-            if module.typ == b"\x01\x04" and led.nmbr == 0:
+            if module.typ == TYPE_TOUCH and led.nmbr == 0:
                 # CLED 0 is the ambient light on the Touch, not a switchable LED.
                 continue
             new_devices.append(SwitchedLed(coord, module, led, len(new_devices)))
@@ -65,11 +71,11 @@ async def async_setup_entry(
                     idx=len(new_devices),
                 )
             )
-        if module.mod_type.startswith("Smart Controller"):
+        if is_controller(module.typ):
             new_devices.append(ClimateCtlSwitch(coord, module, len(new_devices)))
         if (
             isinstance(module, SmartController)
-            and module.mod_type == "Smart Controller Touch"
+            and module.typ == TYPE_TOUCH
             and coordinator.ws_provider is not None
         ):
             new_devices.append(MicrophoneSwitch(coord, module, coordinator.ws_provider))

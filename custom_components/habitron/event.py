@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from ._helpers import HabitronEntity, NewEntityAreas
-from .const import EKEY_FINGER_EVENT_TYPES
+from .const import EKEY_FINGER_EVENT_TYPES, TYPE_COM_E
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
@@ -46,7 +46,7 @@ async def async_setup_entry(
                 )
                 areas.add(pressed.unique_id, hbtn_rt, mod_input.area, hbt_module.area)
                 new_devices.append(pressed)
-        if hbt_module.mod_type == "Fanekey":
+        if hbt_module.typ == TYPE_COM_E:
             new_devices.append(
                 FingerDetected(
                     hbt_module.fingers[0], hbt_module, coordinator, len(new_devices)
@@ -123,7 +123,7 @@ class InputPressed(HbtnEvent):
 
 
 class FingerDetected(HbtnEvent):
-    """A Fanekey finger-detected event (with user/finger attributes)."""
+    """A Smart Com E finger-detected event (with user/finger attributes)."""
 
     _attr_has_entity_name = True
     _attr_event_types = ["finger"]
@@ -152,7 +152,7 @@ class FingerDetected(HbtnEvent):
 
 
 class EkeyUserEvent(HbtnEvent):
-    """A per-user Fanekey event firing a finger-specific event type."""
+    """A per-user Smart Com E event firing a finger-specific event type."""
 
     _attr_has_entity_name = True
 

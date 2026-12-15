@@ -55,8 +55,7 @@ def _touch(router: Router) -> SmartController:
     return next(
         module
         for module in router.modules
-        if isinstance(module, SmartController)
-        and module.mod_type == "Smart Controller Touch"
+        if isinstance(module, SmartController) and module.typ == b"\x01\x04"
     )
 
 

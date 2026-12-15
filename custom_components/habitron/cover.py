@@ -23,6 +23,7 @@ from ._helpers import (
     async_subscribe_member,
     habitron_command,
     hbtn_device_info,
+    is_controller,
 )
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
@@ -135,7 +136,7 @@ class HbtnShutter(CoordinatorEntity[HbtnCoordinator], CoverEntity):
     def _shutter_nmbr(self) -> int:
         """Return the shutter number the bus position commands address."""
         sh_nmbr = self._nmbr + 1
-        if self._module.mod_type[:16] == "Smart Controller":
+        if is_controller(self._module.typ):
             sh_nmbr -= 2  # map #3..5 to 1..3
             if sh_nmbr < 1:
                 sh_nmbr += 5  # ...and 1..2 to 4..5

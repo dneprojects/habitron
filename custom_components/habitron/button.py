@@ -10,7 +10,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import habitron_command, hbtn_device_info
-from .const import DOMAIN
+from .const import DOMAIN, TYPE_TOUCH
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
@@ -39,10 +39,7 @@ async def async_setup_entry(
             if mod_logic.type == 5:
                 new_devices.append(CountUpButton(mod_logic, hbt_module, coordinator))
                 new_devices.append(CountDownButton(mod_logic, hbt_module, coordinator))
-        if (
-            isinstance(hbt_module, SmartController)
-            and hbt_module.mod_type == "Smart Controller Touch"
-        ):
+        if isinstance(hbt_module, SmartController) and hbt_module.typ == TYPE_TOUCH:
             new_devices.append(SpeechButton(hbt_module, coordinator))
         new_devices.append(RestartButton(hbt_module, coordinator))
     new_devices.extend(

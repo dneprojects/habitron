@@ -55,10 +55,10 @@ async def test_climate_state(hass: HomeAssistant, real_setup: RealSetup) -> None
 async def test_mini_shows_no_humidity(
     hass: HomeAssistant, real_setup: RealSetup
 ) -> None:
-    """The Mini has no humidity sensor; its air quality is not shown as one."""
+    """The Compact has no humidity sensor; its air quality is not shown as one."""
     module = touch_controller(
-        typ=b"2",
-        mod_type="Smart Controller Mini",
+        typ=b"\x32\x01",
+        mod_type="Smart Controller Compact",
         sensors=[
             Sensor(name="Movement", nmbr=0, type=2, value=0),
             Sensor(name="Temperature", nmbr=1, type=2, value=21.0),
