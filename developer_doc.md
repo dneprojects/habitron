@@ -4,6 +4,10 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.5.1
+
+Stable release of 3.5.1b1, no code changes since b1.
+
 ## v3.5.1b1
 
 - Module product names, as in the Smart Hub (8d39d01) and habitron_client

@@ -3,6 +3,10 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.5.1
+- Needs habitron_client 2.8.0.
+- Changed: every module shows its product name as device model (e.g. Smart Controller Compact, Smart Dim, Smart Com E).
+
 ## v3.5.1b1
 - Beta. Needs habitron_client 2.8.0.
 - Changed: every module shows its product name as device model (e.g. Smart Controller Compact, Smart Dim, Smart Com E).
