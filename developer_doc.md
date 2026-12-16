@@ -4,10 +4,10 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
-## Unreleased
+## v3.5.1b1
 
 - Module product names, as in the Smart Hub (8d39d01) and habitron_client
-  (fb0553c, unreleased): `MODULE_MODELS` now covers every type, so the device
+  2.8.0: `MODULE_MODELS` now covers every type, so the device
   model no longer depends on the library's `mod_type`. Unmapped types (e.g.
   FanMatrix 1e 28) keep `mod_type`.
 - Platforms pick modules by type code, not by `mod_type`: `const.TYPE_TOUCH`,
