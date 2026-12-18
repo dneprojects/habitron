@@ -4,6 +4,11 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.5.2
+
+Stable release of 3.5.2b1. Since b1 only type annotations in `light.py` and
+`ws_provider/provider.py` changed (mypy 2.5).
+
 ## v3.5.2b1
 
 - Hub-triggered reload: `send_network_info` passes `entry_id` (habitron_client

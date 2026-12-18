@@ -3,6 +3,10 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.5.2
+- Needs habitron_client 2.9.0.
+- New: the SmartHub reloads the integration after configuration changes (SmartHub with reload support; a remote SmartHub needs an administrator's token).
+
 ## v3.5.2b1
 - Beta. Needs habitron_client 2.9.0.
 - New: the SmartHub reloads the integration after configuration changes (SmartHub with reload support; a remote SmartHub needs an administrator's token).
