@@ -651,6 +651,8 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             bytes.fromhex(normalise_mac(self.hub.lan_mac) or ""),
             is_addon=self.is_addon,
             version=self._hbtn_version,
+            # Lets the hub have Home Assistant reload this entry after writing.
+            entry_id=self.entry.entry_id,
         )
         _LOGGER.debug("Sent network info to hub - ip: %s", self._network_ip)
 

@@ -30,7 +30,7 @@
         },
         "data_description": {
           "host": "DNS name or IPv4 address of the SmartHub. Use \"local\" if Home Assistant runs on the SmartCenter itself.",
-          "websock_token": "Optional long-lived access token, only required when SC Touch and Assist run on a remote Home Assistant instance."
+          "websock_token": "Optional long-lived access token of an administrator, only required when SC Touch and Assist run on a remote Home Assistant instance. Without admin rights the SmartHub cannot reload the integration."
         },
         "title": "Set up communication"
       },
@@ -42,7 +42,7 @@
         },
         "data_description": {
           "host": "DNS name or IPv4 address of the SmartHub. Use \"local\" if Home Assistant runs on the SmartCenter itself.",
-          "websock_token": "Optional long-lived access token. Leave empty to keep the stored one.",
+          "websock_token": "Optional long-lived access token of an administrator. Leave empty to keep the stored one.",
           "remove_token": "Deletes the stored token."
         },
         "title": "Reconfigure SmartHub connection"

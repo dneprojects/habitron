@@ -451,17 +451,18 @@ async def test_sparse_hub_info_does_not_raise(
     ) == ("", False, False)
 
 
-async def test_integration_version_is_reported_to_the_hub(
+async def test_integration_version_and_entry_are_reported_to_the_hub(
     real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
 ) -> None:
-    """The hub is told which integration version is talking to it."""
+    """The hub learns the integration version and the entry it may reload."""
     with patch(
         "custom_components.habitron.coordinator.async_get_integration",
         new=AsyncMock(return_value=MagicMock(version="3.2.5")),
     ):
-        _entry, client = await real_setup(Router(uid="rt_1"))
+        entry, client = await real_setup(Router(uid="rt_1"))
 
-    assert client.send_network_info.await_args.kwargs["version"] == "3.2.5"
+    kwargs = client.send_network_info.await_args.kwargs
+    assert (kwargs["version"], kwargs["entry_id"]) == ("3.2.5", entry.entry_id)
 
 
 async def test_setup_polls_the_bus_and_the_host_once(

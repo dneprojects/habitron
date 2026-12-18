@@ -4,6 +4,22 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.5.2b1
+
+- Hub-triggered reload: `send_network_info` passes `entry_id` (habitron_client
+  2.9.0, fourth length-prefixed field, ignored by older hubs). After a
+  transfer, saved settings or a restore the hub calls
+  `homeassistant.reload_config_entry` with it once it is back in operation
+  mode and idle for 10 s. An app hub reloads with the Supervisor token and
+  gets the info without a token; an external hub only with one, as older hubs
+  would replace their stored token with an empty one.
+- `reload_config_entry` is an admin service: the token field asks for an
+  administrator's token. `_token_owner_ids` is unchanged (it only gates
+  `habitron.update_entity`).
+- No reload loop: setup only reads the bus; `reinit_hub`, `send_network_info`
+  and `send_devregid` do not count as writes on the hub (confirmed by the hub,
+  5d71673).
+
 ## v3.5.1
 
 Stable release of 3.5.1b1, no code changes since b1.

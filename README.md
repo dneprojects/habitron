@@ -89,7 +89,7 @@ Each field of the config flow (and the matching reconfigure flow) maps to a runt
 | Parameter | Required | Description |
 | --- | --- | --- |
 | `Host name or IP of SmartHub` | yes | DNS name or IPv4 address of the SmartHub. Use the literal `local` when HA runs on the SmartCenter itself. |
-| `Token for websocket authentication` | optional | Paste a **Long-Lived Access Token** from your HA profile here. Only required when SC Touch and Assist run on remote HA instances (not in a SmartCenter). |
+| `Token for websocket authentication` | optional | Paste a **Long-Lived Access Token** from your HA profile here. Only required when SC Touch and Assist run on remote HA instances (not in a SmartCenter). Use an administrator's token: the SmartHub reloads the integration after configuration changes. |
 
 The coordinator's heartbeat interval is fixed at 10 s, in line with Home Assistant's guideline that polling intervals are not user-configurable.
 

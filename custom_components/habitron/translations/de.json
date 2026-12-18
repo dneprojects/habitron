@@ -30,7 +30,7 @@
         },
         "data_description": {
           "host": "DNS-Name oder IPv4-Adresse des SmartHub. \"local\" verwenden, wenn Home Assistant auf dem SmartCenter selbst läuft.",
-          "websock_token": "Optionales Long-Lived-Access-Token, nur nötig, wenn SC Touch und Assist auf einer entfernten Home-Assistant-Instanz laufen."
+          "websock_token": "Optionales Long-Lived-Access-Token eines Administrators, nur nötig, wenn SC Touch und Assist auf einer entfernten Home-Assistant-Instanz laufen. Ohne Administratorrechte kann der SmartHub die Integration nicht neu laden."
         },
         "title": "Kommunikation einrichten"
       },
@@ -42,7 +42,7 @@
         },
         "data_description": {
           "host": "DNS-Name oder IPv4-Adresse des SmartHub. \"local\" verwenden, wenn Home Assistant auf dem SmartCenter selbst läuft.",
-          "websock_token": "Optionales Long-Lived-Access-Token. Leer lassen, um das gespeicherte zu behalten.",
+          "websock_token": "Optionales Long-Lived-Access-Token eines Administrators. Leer lassen, um das gespeicherte zu behalten.",
           "remove_token": "Löscht das gespeicherte Token."
         },
         "title": "SmartHub-Verbindung neu konfigurieren"
