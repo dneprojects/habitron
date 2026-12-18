@@ -6,12 +6,6 @@ from typing import Final
 DOMAIN = "habitron"
 CONF_DEFAULT_HOST = "local"
 
-# Module type codes; the product names are in coordinator.MODULE_MODELS.
-TYPE_TOUCH: Final = b"\x01\x04"
-TYPE_COMPACT: Final = b"\x32\x01"
-TYPE_SENSOR: Final = b"\x32\x28"
-TYPE_COM_E: Final = b"\x1e\x01"
-
 # Bus id of the stored-message list's current option.
 ATTR_MESSAGE_ID: Final = "message_id"
 

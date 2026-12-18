@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-from habitron_client import Module, Sensor, SetValue
+from habitron_client import CLIMATE_MODES, Module, Sensor, SetValue
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -16,26 +16,13 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import (
-    async_subscribe_member,
-    habitron_command,
-    hbtn_device_info,
-    is_controller,
-)
-from .const import DOMAIN, TYPE_SENSOR
+from ._helpers import async_subscribe_member, habitron_command, hbtn_device_info
+from .const import DOMAIN
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
 
 _LOGGER = logging.getLogger(__name__)
-
-MODE_TO_HVAC = {
-    1: HVACMode.HEAT,
-    2: HVACMode.COOL,
-    3: HVACMode.HEAT_COOL,
-    4: HVACMode.OFF,
-}
-HVAC_TO_MODE = {hvac: mode for mode, hvac in MODE_TO_HVAC.items()}
 
 
 async def async_setup_entry(
@@ -48,10 +35,10 @@ async def async_setup_entry(
 
     new_devices = []
     for hbt_module in coordinator.router.modules:
-        if is_controller(hbt_module.typ) or hbt_module.typ == TYPE_SENSOR:
+        if hbt_module.climate_units:
             new_devices.append(HbtnClimate(hbt_module, coordinator, 0))
 
-            if hbt_module.typ[0] == 1:
+            if hbt_module.climate_units == 2:
                 new_devices.append(HbtnClimate(hbt_module, coordinator, 1))
 
                 @callback
@@ -63,7 +50,7 @@ async def async_setup_entry(
                     )
                     if not entity_id or not (reg := registry.async_get(entity_id)):
                         return
-                    dual = module.climate_ctl12 == 2
+                    dual = module.climate_dual
                     if dual and reg.disabled_by is er.RegistryEntryDisabler.INTEGRATION:
                         _LOGGER.info("Enabling climate unit 2 for %s", module.uid)
                         registry.async_update_entity(entity_id, disabled_by=None)
@@ -112,7 +99,7 @@ class HbtnClimate(CoordinatorEntity[HbtnCoordinator], ClimateEntity):
         else:
             self._attr_unique_id = f"{module.uid}_climate_2"
             self._attr_translation_key = "climate_2"
-            self._attr_entity_registry_enabled_default = module.climate_ctl12 == 2
+            self._attr_entity_registry_enabled_default = module.climate_dual
 
         # By name: the Mini has air quality where the Touch has humidity.
         self._humidity: Sensor | None = next(
@@ -154,7 +141,9 @@ class HbtnClimate(CoordinatorEntity[HbtnCoordinator], ClimateEntity):
     @property
     def hvac_mode(self) -> HVACMode | None:
         """Return current operation mode."""
-        return MODE_TO_HVAC.get(self._module.climate_settings)
+        # The library's climate mode keys are HA's mode values.
+        mode = self._module.climate_mode
+        return None if mode is None else HVACMode(mode)
 
     @habitron_command
     async def async_set_temperature(self, /, **kwargs: Any) -> None:
@@ -171,7 +160,7 @@ class HbtnClimate(CoordinatorEntity[HbtnCoordinator], ClimateEntity):
     @habitron_command
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Set operation mode for both instances."""
-        mode = HVAC_TO_MODE[hvac_mode]
+        mode = CLIMATE_MODES[hvac_mode.value]
         await self.coordinator.client.set_climate_mode(
             self._module.addr, mode, self._module.climate_ctl12
         )

@@ -79,7 +79,7 @@ _UPDATE_ENTITY_DATA = {
     [
         pytest.param("hub_restart", {}, "hub_restart", (), id="hub_restart"),
         pytest.param("hub_reboot", {}, "hub_reboot", (), id="hub_reboot"),
-        pytest.param("mod_restart", {}, "module_restart", (0xFF,), id="all_modules"),
+        pytest.param("mod_restart", {}, "restart_all_modules", (), id="all_modules"),
         pytest.param(
             "mod_restart", {"mod_nmbr": 5}, "module_restart", (5,), id="one_module"
         ),

@@ -2,7 +2,15 @@
 
 from typing import TYPE_CHECKING, Any, cast
 
-from habitron_client import Flag, Led, Module, Output, SmartController
+from habitron_client import (
+    CLIMATE_DUAL,
+    CLIMATE_SINGLE,
+    Flag,
+    Led,
+    Module,
+    Output,
+    SmartController,
+)
 
 from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
 from homeassistant.const import STATE_ON, EntityCategory, Platform
@@ -12,14 +20,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import (
-    HabitronEntity,
-    NewEntityAreas,
-    habitron_command,
-    hbtn_device_info,
-    is_controller,
-)
-from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA, TYPE_TOUCH
+from ._helpers import HabitronEntity, NewEntityAreas, habitron_command, hbtn_device_info
+from .const import CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_SWITCHES, SeaConfigEntry, SeaSwitch
 
@@ -50,16 +52,11 @@ async def async_setup_entry(
     new_devices: list[SwitchEntity] = []
     for module in router.modules:
         for output in module.outputs:
-            if abs(output.type) == 1:  # standard relay output
+            if output.is_switch:
                 switched = SwitchedOutput(coord, module, output, len(new_devices))
                 areas.add(switched.unique_id, router, output.area, module.area)
                 new_devices.append(switched)
-        for led in module.leds:
-            if led.type != 0:
-                continue
-            if module.typ == TYPE_TOUCH and led.nmbr == 0:
-                # CLED 0 is the ambient light on the Touch, not a switchable LED.
-                continue
+        for led in module.switchable_leds:
             new_devices.append(SwitchedLed(coord, module, led, len(new_devices)))
         for flag in module.flags:
             new_devices.append(
@@ -71,11 +68,11 @@ async def async_setup_entry(
                     idx=len(new_devices),
                 )
             )
-        if is_controller(module.typ):
+        if module.is_controller:
             new_devices.append(ClimateCtlSwitch(coord, module, len(new_devices)))
         if (
             isinstance(module, SmartController)
-            and module.typ == TYPE_TOUCH
+            and module.is_touch
             and coordinator.ws_provider is not None
         ):
             new_devices.append(MicrophoneSwitch(coord, module, coordinator.ws_provider))
@@ -140,8 +137,8 @@ class SwitchedLed(HabitronEntity, SwitchEntity):
         """Initialize the LED switch."""
         super().__init__(coordinator, module, led, idx)
         self._led = led
-        key = "led_white" if led.nmbr == 0 else "led_red"
-        placeholders = {} if led.nmbr == 0 else {"nmbr": str(led.nmbr)}
+        key = "led_white" if led.is_white else "led_red"
+        placeholders = {} if led.is_white else {"nmbr": str(led.nmbr)}
         if led.name.strip():
             key = f"{key}_named"
             placeholders["name"] = led.name
@@ -242,7 +239,7 @@ class ClimateCtlSwitch(CoordinatorEntity[HbtnCoordinator], SwitchEntity):
     @property
     def is_on(self) -> bool:
         """Return whether the second climate controller is active."""
-        return self._module.climate_ctl12 == 2
+        return self._module.climate_dual
 
     async def _set_ctl12(self, ctl12: int) -> None:
         """Send the controller choice, then record it."""
@@ -255,12 +252,12 @@ class ClimateCtlSwitch(CoordinatorEntity[HbtnCoordinator], SwitchEntity):
     @habitron_command
     async def async_turn_on(self, /, **kwargs: Any) -> None:
         """Activate the second climate controller."""
-        await self._set_ctl12(2)
+        await self._set_ctl12(CLIMATE_DUAL)
 
     @habitron_command
     async def async_turn_off(self, /, **kwargs: Any) -> None:
         """Activate the first climate controller."""
-        await self._set_ctl12(1)
+        await self._set_ctl12(CLIMATE_SINGLE)
 
 
 class MicrophoneSwitch(CoordinatorEntity[HbtnCoordinator], SwitchEntity, RestoreEntity):

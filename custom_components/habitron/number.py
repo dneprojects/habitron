@@ -30,7 +30,7 @@ async def async_setup_entry(
                 HbtnSetTemperature(set_val, hbt_module, coordinator, len(new_devices))
             )
         for analog_out in hbt_module.analog_outputs:
-            if abs(analog_out.type) == 8:  # analogue output
+            if analog_out.is_analog_output:
                 analog = HbtnAnalogOutput(
                     analog_out, hbt_module, coordinator, len(new_devices)
                 )

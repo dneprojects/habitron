@@ -27,7 +27,7 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from ._helpers import hbtn_device_info
-from .const import DOMAIN, TYPE_TOUCH
+from .const import DOMAIN
 from .coordinator import HabitronConfigEntry
 from .ws_provider.entity import HbtnPanelEntity
 
@@ -73,7 +73,7 @@ async def async_setup_entry(
     new_devices = [
         HbtnMediaPlayer(hbt_module, provider)
         for hbt_module in coordinator.router.modules
-        if isinstance(hbt_module, SmartController) and hbt_module.typ == TYPE_TOUCH
+        if isinstance(hbt_module, SmartController) and hbt_module.is_touch
     ]
 
     if new_devices:

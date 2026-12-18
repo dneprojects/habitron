@@ -20,13 +20,11 @@ from ._helpers import (
     async_subscribe_member,
     habitron_command,
 )
-from .const import TYPE_COMPACT, TYPE_TOUCH
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
 
 # Module types carrying RGB colour LEDs: Smart Controller Touch and Compact.
-COLOR_LED_TYPES = (TYPE_TOUCH, TYPE_COMPACT)
 
 
 async def async_setup_entry(
@@ -42,15 +40,14 @@ async def async_setup_entry(
     new_devices: list[LightEntity] = []
     for hbt_module in router.modules:
         for mod_output in hbt_module.outputs:
-            # |type| == 1 (standard output) is a switch entity; |type| == 2 dims.
-            if abs(mod_output.type) == 2:
+            if mod_output.is_dimmable:
                 dimmer = DimmedOutput(
                     mod_output, hbt_module, coordinator, len(new_devices)
                 )
                 areas.add(dimmer.unique_id, router, mod_output.area, hbt_module.area)
                 new_devices.append(dimmer)
 
-        if hbt_module.typ in COLOR_LED_TYPES:
+        if hbt_module.has_color_leds:
             new_devices.extend(
                 HbtnColorLight(cled, hbt_module, coordinator, len(new_devices))
                 for cled in hbt_module.color_leds
@@ -112,9 +109,7 @@ class DimmedOutput(SwitchedLight):
     ) -> None:
         """Initialize a dimmable Habitron Light."""
         super().__init__(output, module, coord, idx)
-        # A Smart Controller's dimmers sit on outputs 11 and 12.
-        self._out_offs = 10 if module.typ[0] == 1 else 0
-        self._dimmer = module.dimmers[self._nmbr - self._out_offs]
+        self._dimmer = module.dimmer_of(output)
         # Last lit level in percent, restored by a plain turn_on.
         self._last_level: int = self._dimmer.brightness or 100
 
@@ -142,12 +137,8 @@ class DimmedOutput(SwitchedLight):
             # Brightness 1..2 would round to level 0, which is off.
             self._last_level = max(1, round(kwargs[ATTR_BRIGHTNESS] * 100 / 255))
         await self.coordinator.client.set_dimmval(
-            self._module.addr, self._nmbr - self._out_offs + 1, self._last_level
+            self._module.addr, self._dimmer.nmbr + 1, self._last_level
         )
-
-
-# Corners with a key of their own, so icons.json can give each its arrow.
-_CORNERS = range(1, 5)
 
 
 class HbtnColorLight(HabitronEntity, LightEntity):
@@ -165,9 +156,11 @@ class HbtnColorLight(HabitronEntity, LightEntity):
         self._led = led
         key = "color_corner"
         placeholders = {"nmbr": str(led.nmbr)}
-        if led.nmbr == 0 or led.nmbr in _CORNERS:
-            key = "color_ambient" if led.nmbr == 0 else f"color_corner_{led.nmbr}"
-            placeholders = {}
+        # Ambient light and corners have keys of their own for their icons.
+        if led.is_ambient:
+            key, placeholders = "color_ambient", {}
+        elif led.corner is not None:
+            key, placeholders = f"color_corner_{led.corner}", {}
         if led.name.strip():
             key = f"{key}_named"
             placeholders["name"] = led.name

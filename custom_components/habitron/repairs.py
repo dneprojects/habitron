@@ -24,9 +24,6 @@ from .const import DOMAIN
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .ws_provider.binding import PANEL_ISSUE_PREFIX, PanelUserRepairFlow
 
-# Communication-timeout bit (F1): the module cannot be reached on the bus.
-_FAULT_COMM_TIMEOUT = 0x01
-
 
 def _resolve_module(
     hass: HomeAssistant, data: dict[str, str] | None
@@ -112,11 +109,10 @@ class ModuleFaultRepairFlow(RepairsFlow):
         if resolved is None:
             return self._abort_unavailable()
         _, module = resolved
-        mask = module.health.value
-        if mask == 0:
+        if module.health.value == 0:
             # The fault already cleared; complete the flow so HA drops the issue.
             return self.async_create_entry(title="", data={})
-        if mask & _FAULT_COMM_TIMEOUT:
+        if module.health.is_unreachable:
             if isinstance(module, SmartController):
                 # Room controllers have their own 230 V supply.
                 return await self.async_step_room_controller_unreachable()

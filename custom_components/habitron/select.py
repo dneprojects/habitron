@@ -4,7 +4,16 @@ from dataclasses import replace
 import logging
 from typing import cast
 
-from habitron_client import Module, Router, Sensor, SmartController
+from habitron_client import (
+    GROUP_MODES,
+    Module,
+    Router,
+    Sensor,
+    SmartController,
+    decode_alarm,
+    decode_daytime,
+    decode_group_mode,
+)
 
 from homeassistant.components.assist_pipeline import (
     AssistPipelineSelect,
@@ -20,13 +29,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from ._helpers import (
-    async_subscribe_member,
-    habitron_command,
-    hbtn_device_info,
-    is_controller,
-)
-from .const import ATTR_MESSAGE_ID, CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA, TYPE_TOUCH
+from ._helpers import async_subscribe_member, habitron_command, hbtn_device_info
+from .const import ATTR_MESSAGE_ID, CONF_ENTRY_TYPE, DOMAIN, ENTRY_TYPE_SEA
 from .coordinator import HabitronConfigEntry, HbtnCoordinator, LoggingLevels
 from .sea import SEA_SELECTS, SeaConfigEntry, SeaSelect
 from .ws_provider import HabitronWebRTCProvider
@@ -36,19 +40,19 @@ from .ws_provider.provider import SIGNAL_WAKE_WORDS
 PARALLEL_UPDATES = 1
 _LOGGER = logging.getLogger(__name__)
 
-DAYTIME_OPTIONS = {"day": 1, "night": 2}
-ALARM_OPTIONS = {"off": 0, "on": 4}
-# "update" (63) is a hub-internal state, never chosen by a user.
-FIXED_GROUP_OPTIONS = {
-    "absent": 16,
-    "present": 32,
-    "sleeping": 48,
-    "config": 64,
-    "vacation": 112,
-}
+# Options by the library's mode keys; the group's user modes get the names
+# the router gives them.
+DAYTIME_OPTIONS = {"day": "day", "night": "night"}
+ALARM_OPTIONS = {"off": "off", "on": "on"}
+FIXED_GROUP_OPTIONS = {key: key for key in GROUP_MODES if key not in ("user1", "user2")}
+# "update" is a hub-internal state, never chosen by a user.
 RESERVED_GROUP_NAMES = {*FIXED_GROUP_OPTIONS, "update"}
-USER1_MODE = 80
-USER2_MODE = 96
+
+
+def _alarm_key(mode: int) -> str | None:
+    """Return the alarm option key of a mode byte."""
+    alarm = decode_alarm(mode)
+    return None if alarm is None else ("on" if alarm else "off")
 
 
 def user_mode_names(user1: str, user2: str) -> tuple[str, str]:
@@ -86,7 +90,7 @@ async def async_setup_entry(
 
     new_devices: list[SelectEntity] = []
     for hbt_module in router.modules:
-        if isinstance(hbt_module, SmartController) and hbt_module.typ == TYPE_TOUCH:
+        if isinstance(hbt_module, SmartController) and hbt_module.is_touch:
             new_devices.append(HbtnAssistPipelineSelect(hass, hbt_module))
             new_devices.append(HbtnVadSensitivitySelect(hass, hbt_module))
             if coordinator.ws_provider is not None:
@@ -95,7 +99,7 @@ async def async_setup_entry(
                 )
         if hbt_module.messages:
             new_devices.append(HbtnStoredMessageSelect(hbt_module, coordinator))
-        if is_controller(hbt_module.typ) and hbt_module.group != 0:
+        if hbt_module.is_controller and hbt_module.group != 0:
             # Per group, on the controllers; group 0 already sits on the router.
             for mode_cls in (HbtnSelectDaytimeMode, HbtnSelectAlarmMode):
                 new_devices.append(
@@ -117,10 +121,9 @@ async def async_setup_entry(
 
 
 class HbtnMode(CoordinatorEntity[HbtnCoordinator], SelectEntity):
-    """A mode field of a group, masked out of the group's mode byte."""
+    """A mode field of a group, decoded from the group's mode byte."""
 
     _attr_has_entity_name = True
-    _mask: int = 0
     _default: str = ""
     _key: str = ""
     _router_key: str = ""
@@ -131,7 +134,7 @@ class HbtnMode(CoordinatorEntity[HbtnCoordinator], SelectEntity):
         hbtnr: Router,
         coord: HbtnCoordinator,
         idx: int,
-        options: dict[str, int],
+        options: dict[str, str],
     ) -> None:
         """Initialize a Habitron mode; ``module`` 0 means the router's group 0."""
         super().__init__(coord, context=idx)
@@ -151,13 +154,18 @@ class HbtnMode(CoordinatorEntity[HbtnCoordinator], SelectEntity):
             self._attr_unique_id = f"{self._module.uid}_{self._key}"
         # Until the first valid report the sub-field may still read 0.
         self._attr_current_option = (
-            self._option_of(int(self._module.mode.value) & self._mask) or self._default
+            self._option_of(self._decode(int(self._module.mode.value))) or self._default
         )
 
-    def _option_of(self, value: int) -> str | None:
-        """Return the option carrying ``value``, if any."""
-        for option, option_value in self._mode_options.items():
-            if option_value == value:
+    @staticmethod
+    def _decode(mode: int) -> str | None:
+        """Return the key of this field in the mode byte ``mode``."""
+        raise NotImplementedError
+
+    def _option_of(self, key: str | None) -> str | None:
+        """Return the option carrying ``key``, if any."""
+        for option, option_key in self._mode_options.items():
+            if option_key == key:
                 return option
         return None
 
@@ -173,11 +181,9 @@ class HbtnMode(CoordinatorEntity[HbtnCoordinator], SelectEntity):
         if mode == 0:
             # The hub reports 0 only while it is not initialised.
             return
-        value = mode & self._mask
-        if (option := self._option_of(value)) is None:
-            # A 0 sub-field also means "not initialised yet"; skip it quietly.
-            if value:
-                _LOGGER.debug("Mode value %s has no option", value)
+        if (option := self._option_of(self._decode(mode))) is None:
+            # Not reported yet, or a value no option stands for.
+            _LOGGER.debug("Mode byte %s has no %s option", mode, self._key)
             return
         self._attr_current_option = option
         self.async_write_ha_state()
@@ -186,9 +192,9 @@ class HbtnMode(CoordinatorEntity[HbtnCoordinator], SelectEntity):
 class HbtnSelectDaytimeMode(HbtnMode):
     """Daytime mode object."""
 
-    _mask = 0x03
     _default = "day"
     _key = "daytime_mode"
+    _decode = staticmethod(decode_daytime)
 
     def __init__(
         self, module: int | Module, hbtnr: Router, coord: HbtnCoordinator, idx: int
@@ -205,9 +211,9 @@ class HbtnSelectDaytimeMode(HbtnMode):
 class HbtnSelectAlarmMode(HbtnMode):
     """Alarm mode object."""
 
-    _mask = 0x04
     _default = "off"
     _key = "alarm_mode"
+    _decode = staticmethod(_alarm_key)
 
     def __init__(
         self, module: int | Module, hbtnr: Router, coord: HbtnCoordinator, idx: int
@@ -224,10 +230,10 @@ class HbtnSelectAlarmMode(HbtnMode):
 class HbtnSelectGroupMode(HbtnMode):
     """Group mode object."""
 
-    _mask = 0xF0
     _default = "present"
     _key = "group_mode"
     _router_key = "mode"
+    _decode = staticmethod(decode_group_mode)
 
     def __init__(
         self, module: int | Module, hbtnr: Router, coord: HbtnCoordinator, idx: int
@@ -236,8 +242,8 @@ class HbtnSelectGroupMode(HbtnMode):
         user1, user2 = user_mode_names(hbtnr.user1_name, hbtnr.user2_name)
         options = {
             **FIXED_GROUP_OPTIONS,
-            user1: USER1_MODE,
-            user2: USER2_MODE,
+            user1: "user1",
+            user2: "user2",
         }
         super().__init__(module, hbtnr, coord, idx, options)
 
@@ -245,7 +251,7 @@ class HbtnSelectGroupMode(HbtnMode):
     async def async_select_option(self, option: str) -> None:
         """Change the selected option."""
         await self.coordinator.client.set_group_mode(
-            self._group, self._mode_options[option]
+            self._group, GROUP_MODES[self._mode_options[option]]
         )
 
 

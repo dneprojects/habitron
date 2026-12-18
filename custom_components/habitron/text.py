@@ -12,10 +12,6 @@ from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
 
-# Module types whose display is driven by the bus ``send_message_text``
-# command: the Smart Controllers XL-2, Touch and Compact.
-DISPLAY_TYPES = (b"\x01\x02", b"\x01\x03", b"\x01\x04", b"\x32\x01")
-
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -27,7 +23,7 @@ async def async_setup_entry(
     new_devices = [
         HbtnDisplayText(hbt_module, coordinator)
         for hbt_module in coordinator.router.modules
-        if hbt_module.typ in DISPLAY_TYPES
+        if hbt_module.has_display
     ]
     if new_devices:
         async_add_entities(new_devices)

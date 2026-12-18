@@ -19,10 +19,8 @@ from ._helpers import (
 )
 from .const import DOMAIN, SERVICE_CLEAR_SENT_MESSAGE, SERVICE_SEND_SELECTED_MESSAGE
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
-from .text import DISPLAY_TYPES
 
 PARALLEL_UPDATES = 1
-GSM_TYPE = b"\x1e\x03"
 
 
 def _gsm_unique_id(module: Module, gsm_number: HbtnCommand) -> str:
@@ -39,9 +37,9 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     new_devices: list[NotifyEntity] = []
     for hbt_module in coordinator.router.modules:
-        if hbt_module.typ in DISPLAY_TYPES:
+        if hbt_module.has_display:
             new_devices.append(HbtnDisplayMessage(hbt_module, coordinator))
-        if hbt_module.typ == GSM_TYPE:
+        if hbt_module.is_gsm:
             new_devices.extend(
                 HbtnGSMMessage(hbt_module, sms, coordinator)
                 for sms in hbt_module.gsm_numbers

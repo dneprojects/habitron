@@ -16,17 +16,11 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import HabitronEntity, NewEntityAreas, hbtn_device_info
-from .const import (
-    CONF_ENTRY_TYPE,
-    ENTRY_TYPE_SEA,
-    SIGNAL_SATELLITE_LISTENING,
-    TYPE_TOUCH,
-)
+from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, SIGNAL_SATELLITE_LISTENING
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_BINARY_SENSORS, SeaBinarySensor, SeaConfigEntry
 
 PARALLEL_UPDATES = 1
-TYPE_DIAG = 10
 
 
 async def async_setup_entry(
@@ -50,7 +44,7 @@ async def async_setup_entry(
     new_devices: list[BinarySensorEntity] = []
     for hbt_module in hbtn_rt.modules:
         for mod_input in hbt_module.inputs:
-            if abs(mod_input.type) == 2:  # switch
+            if mod_input.is_switch:
                 switch = InputSwitchPush(
                     mod_input, hbt_module, coordinator, len(new_devices)
                 )
@@ -67,7 +61,7 @@ async def async_setup_entry(
                 new_devices.append(
                     RainSensor(mod_sensor, hbt_module, coordinator, len(new_devices))
                 )
-        if hbt_module.typ == TYPE_TOUCH:
+        if hbt_module.is_touch:
             new_devices.append(ListeningStatusSensor(hbt_module))
         new_devices.append(
             ModuleHealthSensor(hbt_module, coordinator, len(new_devices))
@@ -175,7 +169,7 @@ class RainSensor(HbtnBinSensor):
     @property
     def is_on(self) -> bool:
         """Return whether it rains."""
-        return self._module.sensors[self._nmbr].value == 74
+        return self._module.sensors[self._nmbr].is_true
 
 
 class HbtnState(HabitronEntity, BinarySensorEntity):
@@ -195,7 +189,7 @@ class HbtnState(HabitronEntity, BinarySensorEntity):
         self._state: Flag = state
         self._attr_unique_id: str = f"{module.uid}_state_{state.nmbr}"
         self._attr_name: str = state.name
-        if state.type == TYPE_DIAG:
+        if state.is_diagnostic:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
             self._attr_entity_registry_enabled_default = False
 

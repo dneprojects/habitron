@@ -40,7 +40,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import NewEntityAreas, async_subscribe_member, hbtn_device_info
-from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, TYPE_TOUCH
+from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .sea import SEA_SENSORS, SeaConfigEntry, SeaSensor
 from .ws_provider.provider import SIGNAL_DEVICE_REPORT
@@ -94,14 +94,14 @@ async def async_setup_entry(
         )
 
     for hbt_module in hbtn_rt.modules:
-        if isinstance(hbt_module, SmartController) and hbt_module.typ == TYPE_TOUCH:
+        if isinstance(hbt_module, SmartController) and hbt_module.is_touch:
             new_devices.extend(
                 HabitronClientSensor(hbt_module, description)
                 for description in CLIENT_SENSOR_DESCRIPTIONS
             )
 
         for ain in hbt_module.analogins:
-            if ain.type != 3:
+            if not ain.is_analog:
                 continue
             areas.add(
                 f"{hbt_module.uid}_{ANALOG_DESCRIPTION.key}_{ain.nmbr}",
@@ -115,7 +115,7 @@ async def async_setup_entry(
                 hbt_module, mod_sensor, _module_sensor_descriptions(mod_sensor.name)
             )
         for mod_logic in hbt_module.logic:
-            if mod_logic.type > 0:
+            if mod_logic.is_active:
                 new_devices.append(
                     LogicSensor(hbt_module, mod_logic, coordinator, len(new_devices))
                 )

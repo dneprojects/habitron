@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from ._helpers import HabitronEntity, NewEntityAreas
-from .const import EKEY_FINGER_EVENT_TYPES, TYPE_COM_E
+from .const import EKEY_FINGER_EVENT_TYPES
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
@@ -40,13 +40,13 @@ async def async_setup_entry(
     new_devices: list[EventEntity] = []
     for hbt_module in hbtn_rt.modules:
         for mod_input in hbt_module.inputs:
-            if abs(mod_input.type) == 1:  # pulse switch
+            if mod_input.is_pulse:
                 pressed = InputPressed(
                     mod_input, hbt_module, coordinator, len(new_devices)
                 )
                 areas.add(pressed.unique_id, hbtn_rt, mod_input.area, hbt_module.area)
                 new_devices.append(pressed)
-        if hbt_module.typ == TYPE_COM_E:
+        if hbt_module.is_ekey:
             new_devices.append(
                 FingerDetected(
                     hbt_module.fingers[0], hbt_module, coordinator, len(new_devices)

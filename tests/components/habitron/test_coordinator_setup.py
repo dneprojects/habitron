@@ -508,30 +508,23 @@ async def test_setup_polls_the_bus_and_the_host_once(
 
 
 @pytest.mark.parametrize(
-    ("typ", "mod_type", "model"),
+    ("typ", "model"),
     [
-        (b"\x0b\x1e", "Smart In 8/24V", "Smart In 24"),
-        (b"\x0a\x32", "Smart Out 8/R-1", "Smart Out R-1"),
-        (b"\x0a\x1e", "Smart IO 2", "Smart IO Mini"),
-        (b"\x1e\x01", "Fanekey", "Smart Com E"),
-        (b"\x01\x04", "Smart Controller Touch", "Smart Controller Touch"),
-        (b"\x32\x01", "Smart Controller Mini", "Smart Controller Compact"),
-        (b"\x01\x03", "Smart Controller XL-2 (LE2)", "Smart Controller XL-2 (IO II)"),
-        (b"\x0a\x14", "Smart Dimm", "Smart Dim"),
-        (b"\x1e\x28", "FanMatrix", "FanMatrix"),
+        (b"\x0b\x1e", "Smart In 24"),
+        (b"\x0a\x32", "Smart Out R-1"),
+        (b"\x0a\x14", "Smart Dim"),
     ],
 )
 async def test_module_device_shows_the_product_name(
     hass: HomeAssistant,
     real_setup: Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]],
     typ: bytes,
-    mod_type: str,
     model: str,
 ) -> None:
-    """The device model is the product name; unmapped types keep ``mod_type``."""
+    """The device model is the library's product name of the module."""
     router = Router(uid="rt_1")
     router.modules = [
-        Module(uid="MOD-1", addr=5, typ=typ, name="Mod 1", mod_type=mod_type)
+        Module(uid="MOD-1", addr=5, typ=typ, name="Mod 1", mod_type=model)
     ]
     entry, _client = await real_setup(router)
 

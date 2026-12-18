@@ -10,7 +10,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from ._helpers import habitron_command, hbtn_device_info
-from .const import DOMAIN, TYPE_TOUCH
+from .const import DOMAIN
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
 PARALLEL_UPDATES = 1
@@ -36,10 +36,10 @@ async def async_setup_entry(
             for vis_cmd in hbt_module.vis_commands
         )
         for mod_logic in hbt_module.logic:
-            if mod_logic.type == 5:
+            if mod_logic.is_counter:
                 new_devices.append(CountUpButton(mod_logic, hbt_module, coordinator))
                 new_devices.append(CountDownButton(mod_logic, hbt_module, coordinator))
-        if isinstance(hbt_module, SmartController) and hbt_module.typ == TYPE_TOUCH:
+        if isinstance(hbt_module, SmartController) and hbt_module.is_touch:
             new_devices.append(SpeechButton(hbt_module, coordinator))
         new_devices.append(RestartButton(hbt_module, coordinator))
     new_devices.extend(
@@ -194,7 +194,7 @@ class RestartAllButton(HbtnButton):
     @habitron_command
     async def async_press(self) -> None:
         """Handle the button press."""
-        await self.coordinator.client.module_restart(0xFF)
+        await self.coordinator.client.restart_all_modules()
 
 
 class RestartHubButton(HbtnButton):

@@ -80,8 +80,8 @@ async def _press(hass: HomeAssistant, unique_id: str) -> None:
         pytest.param(f"{ROUTER_UID}_restart", "module_restart", (0,), id="router"),
         pytest.param(
             f"{ROUTER_UID}_restart_all_modules",
-            "module_restart",
-            (0xFF,),
+            "restart_all_modules",
+            (),
             id="all modules",
         ),
         pytest.param(

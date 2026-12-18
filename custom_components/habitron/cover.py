@@ -23,7 +23,6 @@ from ._helpers import (
     async_subscribe_member,
     habitron_command,
     hbtn_device_info,
-    is_controller,
 )
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 
@@ -45,17 +44,10 @@ async def async_setup_entry(
     new_devices: list[CoverEntity] = []
     for hbt_module in router.modules:
         for mod_cover in hbt_module.covers:
-            if mod_cover.nmbr < 0:  # disabled
+            if not mod_cover.is_configured:
                 continue
-            cover: HbtnShutter | None = None
-            if abs(mod_cover.type) == 1:  # shutter
-                cover = HbtnShutter(
-                    mod_cover, hbt_module, coordinator, len(new_devices)
-                )
-            elif abs(mod_cover.type) == 2:  # shutter with tilt
-                cover = HbtnBlind(mod_cover, hbt_module, coordinator, len(new_devices))
-            if cover is None:
-                continue
+            cover_class = HbtnBlind if mod_cover.has_tilt else HbtnShutter
+            cover = cover_class(mod_cover, hbt_module, coordinator, len(new_devices))
             areas.add(cover.unique_id, router, mod_cover.area, hbt_module.area)
             new_devices.append(cover)
 
@@ -96,12 +88,9 @@ class HbtnShutter(CoordinatorEntity[HbtnCoordinator], CoverEntity):
         else:
             self._attr_name = cover.name
         self._nmbr: int = cover.nmbr
-        if cover.type > 0:
-            self._out_up = self._nmbr * 2
-            self._out_down = self._nmbr * 2 + 1
-        else:
-            self._out_up = self._nmbr * 2 + 1
-            self._out_down = self._nmbr * 2
+        self._out_up, self._out_down = module.cover_outputs(cover)
+        # The number the bus position commands address the cover by.
+        self._shutter_nmbr = module.shutter_number(cover)
         self.stop_delay: int | None = coord.router.cover_autostop_del
         self._stop_task: asyncio.Task[None] | None = None
         self._attr_unique_id: str | None = f"{self._module.uid}_cover_{cover.nmbr}"
@@ -131,16 +120,6 @@ class HbtnShutter(CoordinatorEntity[HbtnCoordinator], CoverEntity):
         if self._module.outputs[self._out_down].is_on:
             return -1
         return 0
-
-    @property
-    def _shutter_nmbr(self) -> int:
-        """Return the shutter number the bus position commands address."""
-        sh_nmbr = self._nmbr + 1
-        if is_controller(self._module.typ):
-            sh_nmbr -= 2  # map #3..5 to 1..3
-            if sh_nmbr < 1:
-                sh_nmbr += 5  # ...and 1..2 to 4..5
-        return sh_nmbr
 
     @callback
     def _schedule_stop(self, delay: int) -> None:

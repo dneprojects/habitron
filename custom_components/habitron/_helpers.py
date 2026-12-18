@@ -22,12 +22,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import ATTR_MESSAGE_ID, DOMAIN, TYPE_COMPACT
-
-
-def is_controller(typ: bytes) -> bool:
-    """Return True for every Smart Controller: XL, Touch and Compact."""
-    return typ[:1] == b"\x01" or typ == TYPE_COMPACT
+from .const import ATTR_MESSAGE_ID, DOMAIN
 
 
 def habitron_command[_E: Entity, **_P, _R](
@@ -186,8 +181,7 @@ class HabitronEntity(CoordinatorEntity["HbtnCoordinator"]):
         self._member = member
         self._nmbr = member.nmbr
         self._attr_device_info = hbtn_device_info(module.uid)
-        if member.type < 0:
-            # Negative type marks a disabled bus member.
+        if member.is_disabled:
             self._attr_entity_registry_enabled_default = False
 
     @property

@@ -15,7 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from ._helpers import hbtn_device_info
-from .const import DOMAIN, TYPE_TOUCH
+from .const import DOMAIN
 from .coordinator import HabitronConfigEntry, HbtnCoordinator
 from .ws_provider import HabitronWebRTCProvider
 from .ws_provider.entity import HbtnPanelEntity
@@ -40,7 +40,7 @@ async def async_setup_entry(
 
     new_devices: list[Camera] = []
     for hbt_module in hbtn_rt.modules:
-        if hbt_module.typ == TYPE_TOUCH:
+        if hbt_module.is_touch:
             new_devices.append(HbtnCam(hbt_module, len(new_devices), provider))
 
     if new_devices:

@@ -37,7 +37,6 @@ from .const import (
     RESTART_ALL,
     RESTART_KEY_NMBR,
     ROUTER_NMBR,
-    TYPE_TOUCH,
 )
 from .coordinator import hub_entries
 
@@ -147,7 +146,10 @@ async def _async_restart_module(call: ServiceCall) -> None:
     """Restart one Habitron module, or all of them."""
     mod_nmbr = call.data[RESTART_KEY_NMBR]
     for hub in await _targeted_hubs(call):
-        await hub.client.module_restart(mod_nmbr)
+        if mod_nmbr == RESTART_ALL:
+            await hub.client.restart_all_modules()
+        else:
+            await hub.client.module_restart(mod_nmbr)
 
 
 @_translate_errors
@@ -228,7 +230,7 @@ async def _async_dispatch_sc_command_for_device(
         mod_uid = str(identifier[1])
         for hub in hubs:
             module = next((m for m in hub.router.modules if m.uid == mod_uid), None)
-            if module is None or getattr(module, "typ", None) != TYPE_TOUCH:
+            if module is None or not module.is_touch:
                 continue
             if hub.ws_provider is None:
                 raise ServiceValidationError(
