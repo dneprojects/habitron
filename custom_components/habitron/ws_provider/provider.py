@@ -344,7 +344,7 @@ class HabitronWebRTCProvider:
             )
 
         request_id = uuid.uuid4().hex
-        fut: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
         self.snapshot_futures[request_id] = {"future": fut, "stream": stream_name}
         try:
             await self.async_send_json_message(

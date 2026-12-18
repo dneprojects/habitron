@@ -223,7 +223,8 @@ class HbtnColorLight(HabitronEntity, LightEntity):
             if ATTR_BRIGHTNESS not in kwargs and max_channel > 0:
                 # Same split as _sync_color, so write and read-back agree.
                 brightness = max_channel
-                rgb_color = tuple(min(round(c / max_channel * 255), 255) for c in rgb)
+                red, green, blue = (min(round(c / max_channel * 255), 255) for c in rgb)
+                rgb_color = (red, green, blue)
             else:
                 rgb_color = rgb
         if ATTR_BRIGHTNESS in kwargs:
