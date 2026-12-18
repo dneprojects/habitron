@@ -3,6 +3,12 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.5.3
+- Needs habitron_client 2.10.0.
+- New: ekey sensor "Access" shows whether a press was granted, the user is disabled, the finger is not released or unknown.
+- Fixed: a finger that is not released for its user showed as a disabled user with a negative finger value.
+- Changed: per-user ekey events fire only for a granted press; the finger event carries the outcome as `access`, the user is no longer negative.
+
 ## v3.5.2
 - Needs habitron_client 2.9.0.
 - New: the SmartHub reloads the integration after configuration changes (SmartHub with reload support; a remote SmartHub needs an administrator's token).

@@ -4,6 +4,36 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.5.3
+
+- ekey finger byte (habitron_client 2.10.0, `decode_press`): bit 7 = user
+  disabled, bit 6 = finger not released for the user, bits 0-5 = finger
+  number; identity or finger 255 = unknown finger. Until now every byte > 10
+  was read as "user disabled" (id negated, byte - 128), so 0x42 (finger 2, not
+  released) showed as finger -62 of a disabled user.
+- `Finger.user`/`Finger.value` are decoded now, `Finger.access` holds the
+  outcome. `event.py` no longer decodes on its own.
+- New ENUM sensor `ekey_access` on the identifier member. The poll sets the
+  finger member quietly (its listeners mean a press) and fires the identifier
+  sensor when only the outcome changed.
+- `EkeyUserEvent` fires only for `granted`: device triggers of a user must not
+  run for a disabled user or a finger that is not released.
+- `FingerDetected` payload gains `access`; `user` is never negative.
+- `_ekey_user_name`: `USER_ERROR` is gone, 255 is `USER_UNKNOWN`.
+- Protocol knowledge moved to habitron_client 2.10.0: no module type codes,
+  member type codes, mode-byte masks or fault bits are left in the platforms.
+  Modules answer `is_controller`, `is_touch`, `is_ekey`, `is_gsm`,
+  `has_display`, `has_color_leds`, `climate_units`, `climate_dual`,
+  `climate_mode`, `switchable_leds`, `dimmer_of()`, `cover_outputs()`,
+  `shutter_number()`, `climate_sensor()`/`climate_setvalue()`; members answer
+  their role (`is_switch`, `is_pulse`, `has_tilt`, `is_counter`, ...).
+  `MODULE_MODELS`, `is_controller()`, `TYPE_*`, `DISPLAY_TYPES` and
+  `GSM_TYPE` are gone; the device model is the library's `mod_type`.
+- Mode selects keep options by the library's keys (`decode_daytime`,
+  `decode_alarm`, `decode_group_mode`, `GROUP_MODES`); climate modes are
+  `CLIMATE_MODES` keys, which equal `HVACMode` values. Restart of all modules
+  uses `restart_all_modules()`; the service keeps 255 for "all".
+
 ## v3.5.2
 
 Stable release of 3.5.2b1. Since b1 only type annotations in `light.py` and
