@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from habitron_client import (
+    ACCESS_KEYS,
     FINGER_KEYS,
-    USER_ERROR,
     USER_UNKNOWN,
     BusMember,
     Logic,
@@ -252,8 +252,8 @@ def _sensor_value(module: Any, idx: int) -> Any:
 
 def _ekey_user_name(module: Any, idx: int) -> str | None:
     name = decode_user(int(module.sensors[idx].value or 0), module.ids)
-    # The library's English words; HA shows its own translated "unknown".
-    return None if name in (USER_UNKNOWN, USER_ERROR) else name
+    # The library's English word; HA shows its own translated "unknown".
+    return None if name == USER_UNKNOWN else name
 
 
 def _channel(member: BusMember) -> dict[str, str]:
@@ -507,6 +507,16 @@ HUB_SENSORS: dict[str, tuple[HbtnSensorEntityDescription, ...]] = {
     "Disk usage": (DISK_DESCRIPTION,),
 }
 
+EKEY_ACCESS_DESCRIPTION = HbtnSensorEntityDescription(
+    key="ekey_access",
+    translation_key="ekey_access",
+    device_class=SensorDeviceClass.ENUM,
+    options=list(ACCESS_KEYS),
+    translated_name=True,
+    value_fn=lambda module, idx: module.fingers[0].access,
+    # The library fires the identifier sensor whenever the outcome changes.
+    subscribe_fn=lambda module, member: module.sensors[member.nmbr],
+)
 HUB_DIAGS: dict[str, tuple[HbtnSensorEntityDescription, ...]] = {
     "CPU Frequency": (CPU_FREQUENCY_DESCRIPTION,),
     "CPU load": (CPU_LOAD_DESCRIPTION,),
@@ -520,7 +530,11 @@ MODULE_SENSORS: dict[str, tuple[HbtnSensorEntityDescription, ...]] = {
     "Wind": (WIND_DESCRIPTION,),
     "Windpeak": (WIND_PEAK_DESCRIPTION,),
     "Airquality": (AIRQUALITY_DESCRIPTION,),
-    "Identifier": (EKEY_ID_DESCRIPTION, EKEY_USER_NAME_DESCRIPTION),
+    "Identifier": (
+        EKEY_ID_DESCRIPTION,
+        EKEY_USER_NAME_DESCRIPTION,
+        EKEY_ACCESS_DESCRIPTION,
+    ),
     "Finger": (EKEY_FINGER_DESCRIPTION, EKEY_FINGER_NAME_DESCRIPTION),
 }
 

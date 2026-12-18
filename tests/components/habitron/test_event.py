@@ -60,49 +60,69 @@ async def test_input_pressed_listener_lifecycle() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_finger_detected_fires_with_user_and_finger() -> None:
-    """FingerDetected fires the finger event with the raw user/finger."""
-    finger = Finger(name="Finger", nmbr=0, type=2)
+@pytest.mark.parametrize(
+    "access", ["granted", "user_disabled", "finger_disabled", "unknown"]
+)
+def test_finger_detected_fires_with_user_finger_and_outcome(access: str) -> None:
+    """Every press fires the finger event, whatever its outcome."""
+    finger = Finger(name="Finger", nmbr=0, type=2, user=5, value=3, access=access)
     entity = FingerDetected(finger, _module(), MagicMock(), 0)
     entity._trigger_event = MagicMock()
     entity.async_write_ha_state = MagicMock()
 
-    finger.user = 5
-    finger.value = 3
     entity._handle_member_update()
-    entity._trigger_event.assert_called_with("finger", {"user": "5", "finger": "3"})
-    assert entity.extra_state_attributes == {"last_user": 5, "last_finger": 3}
+
+    entity._trigger_event.assert_called_with(
+        "finger", {"user": "5", "finger": "3", "access": access}
+    )
+    assert entity.extra_state_attributes == {
+        "last_user": 5,
+        "last_finger": 3,
+        "last_access": access,
+    }
 
 
-def test_finger_detected_disabled_user() -> None:
-    """A finger value > 10 marks the user disabled (negated + offset)."""
-    finger = Finger(name="Finger", nmbr=0, type=2)
+def test_finger_detected_ignores_the_reset() -> None:
+    """The reset after a press is no press."""
+    finger = Finger(name="Finger", nmbr=0, type=2, user=5)
     entity = FingerDetected(finger, _module(), MagicMock(), 0)
     entity._trigger_event = MagicMock()
-    entity.async_write_ha_state = MagicMock()
 
-    finger.user = 5
-    finger.value = 131  # 131 - 128 = finger 3, user disabled
     entity._handle_member_update()
-    entity._trigger_event.assert_called_with("finger", {"user": "-5", "finger": "3"})
+
+    entity._trigger_event.assert_not_called()
 
 
-def test_ekey_user_event_matches_user() -> None:
-    """EkeyUserEvent fires a finger-named event for its own user only."""
-    finger = Finger(name="Finger", nmbr=0, type=2)
+def test_ekey_user_event_fires_for_its_released_finger() -> None:
+    """EkeyUserEvent fires a finger-named event for its own user."""
+    finger = Finger(name="Finger", nmbr=0, type=2, user=5, value=3, access="granted")
     entity = EkeyUserEvent(finger, _module(), MagicMock(), 0, 5, "Alice")
     entity._trigger_event = MagicMock()
     entity.async_write_ha_state = MagicMock()
     assert entity.unique_id == "MOD-1_ekey_user_5"
 
-    finger.user = 5
-    finger.value = 3
     entity._handle_member_update()
+
     entity._trigger_event.assert_called_with("left_middle", {"finger_id": 3})
 
-    entity._trigger_event.reset_mock()
-    finger.user = 6  # different user -> no event
+
+@pytest.mark.parametrize(
+    ("user", "access"),
+    [
+        pytest.param(6, "granted", id="other user"),
+        pytest.param(5, "user_disabled", id="user disabled"),
+        pytest.param(5, "finger_disabled", id="finger not released"),
+        pytest.param(5, None, id="reset"),
+    ],
+)
+def test_ekey_user_event_stays_silent(user: int, access: str | None) -> None:
+    """Automations of a user never run for a press that was not let in."""
+    finger = Finger(name="Finger", nmbr=0, type=2, user=user, value=3, access=access)
+    entity = EkeyUserEvent(finger, _module(), MagicMock(), 0, 5, "Alice")
+    entity._trigger_event = MagicMock()
+
     entity._handle_member_update()
+
     entity._trigger_event.assert_not_called()
 
 

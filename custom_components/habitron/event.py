@@ -1,6 +1,6 @@
 """Platform for events integration."""
 
-from habitron_client import BusMember, Finger, Input, Module
+from habitron_client import ACCESS_GRANTED, BusMember, Finger, Input, Module
 
 from homeassistant.components.event import (
     ButtonEventType,
@@ -138,16 +138,20 @@ class FingerDetected(HbtnEvent):
 
     @callback
     def _handle_member_update(self) -> None:
-        """Fire the finger event from the member's raw user/finger values."""
+        """Fire the finger event with user, finger and outcome of the press."""
         user = self._finger.user
         finger = self._finger.value
-        if not 1 <= finger <= 138:  # 0 is the inactive reset
+        access = self._finger.access
+        if access is None:  # the inactive reset after a press
             return
-        if finger > 10:  # disabled user
-            user = user * -1
-            finger = finger - 128
-        self._trigger_event("finger", {"user": f"{user}", "finger": f"{finger}"})
-        self._attr_extra_state_attributes = {"last_user": user, "last_finger": finger}
+        self._trigger_event(
+            "finger", {"user": f"{user}", "finger": f"{finger}", "access": access}
+        )
+        self._attr_extra_state_attributes = {
+            "last_user": user,
+            "last_finger": finger,
+            "last_access": access,
+        }
         self.async_write_ha_state()
 
 
@@ -175,12 +179,14 @@ class EkeyUserEvent(HbtnEvent):
 
     @callback
     def _handle_member_update(self) -> None:
-        """Fire a finger-named event when the matching user is detected."""
+        """Fire a finger-named event when the matching user is let in."""
         user = self._finger.user
         finger = self._finger.value
-        if finger > 10:  # disabled user
-            user = user * -1
-            finger = finger - 128
-        if user == self._u_id and 1 <= finger <= 10:
+        # A disabled user or finger must not trigger automations meant for it.
+        if (
+            self._finger.access == ACCESS_GRANTED
+            and user == self._u_id
+            and 1 <= finger <= 10
+        ):
             self._trigger_event(EKEY_FINGER_EVENT_TYPES[finger], {"finger_id": finger})
             self.async_write_ha_state()

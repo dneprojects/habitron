@@ -5,8 +5,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from habitron_client import (
+    ACCESS_KEYS,
     Area,
     Diagnostic,
+    Finger,
     Input,
     Module,
     Router,
@@ -30,6 +32,7 @@ from custom_components.habitron.sensor import (
     CPU_TEMPERATURE_DESCRIPTION,
     CURRENT_DESCRIPTION,
     DISK_DESCRIPTION,
+    EKEY_ACCESS_DESCRIPTION,
     EKEY_FINGER_DESCRIPTION,
     EKEY_FINGER_NAME_DESCRIPTION,
     EKEY_ID_DESCRIPTION,
@@ -330,7 +333,9 @@ def _make_hbtnsensor_module() -> MagicMock:
         pytest.param("Temperature ext.", ("temperature_external",), id="external"),
         pytest.param("Humidity", ("humidity",), id="humidity"),
         pytest.param(
-            "Identifier", ("ekey_identifier", "ekey_user_name"), id="identifier"
+            "Identifier",
+            ("ekey_identifier", "ekey_user_name", "ekey_access"),
+            id="identifier",
         ),
         pytest.param("Finger", ("ekey_finger", "ekey_finger_name"), id="finger"),
         pytest.param("SomethingElse", (), id="unmapped"),
@@ -811,6 +816,7 @@ async def test_async_setup_entry_emits_all_sensor_types(hass: HomeAssistant) -> 
         "MOD-1_airquality",
         "MOD-1_ekey_identifier",
         "MOD-1_ekey_user_name",
+        "MOD-1_ekey_access",
         "MOD-1_ekey_finger",
         "MOD-1_ekey_finger_name",
         "MOD-1_logic_0",
@@ -871,15 +877,14 @@ def _ekey_module() -> MagicMock:
     [
         pytest.param(0, None, id="nobody presented a finger"),
         pytest.param(1, "Anna", id="enrolled"),
-        pytest.param(-1, "Anna-disabled", id="enrolled but disabled"),
         pytest.param(9, None, id="not enrolled"),
-        pytest.param(255, None, id="reader error"),
+        pytest.param(255, None, id="unknown finger"),
     ],
 )
 def test_ekey_user_name_states(raw: int, expected: str | None) -> None:
     """The user sensor shows the enrolled name; anything else is HA's unknown.
 
-    The library's English "Unknown" and "Error" cannot be translated as states.
+    The library's English "Unknown" cannot be translated as a state.
     """
     module = _ekey_module()
     module.sensors[0].value = raw
@@ -901,7 +906,7 @@ def test_ekey_user_name_states(raw: int, expected: str | None) -> None:
         pytest.param(1, "left_pinky", id="first finger"),
         pytest.param(10, "right_pinky", id="last finger"),
         pytest.param(0, None, id="idle"),
-        pytest.param(255, None, id="reader error"),
+        pytest.param(255, None, id="unknown finger"),
     ],
 )
 def test_ekey_finger_name_states(raw: int, expected: str | None) -> None:
@@ -918,6 +923,26 @@ def test_ekey_finger_name_states(raw: int, expected: str | None) -> None:
     entity.async_write_ha_state = MagicMock()
     entity._handle_coordinator_update()
     assert entity._attr_native_value == expected
+
+
+@pytest.mark.parametrize(
+    "access", [None, "granted", "user_disabled", "finger_disabled", "unknown"]
+)
+def test_ekey_access_states(access: str | None) -> None:
+    """The access sensor shows the outcome of the last press."""
+    module = _ekey_module()
+    module.fingers = [Finger(name="Finger", nmbr=0, type=2, access=access)]
+    entity = HbtnDescribedSensor(
+        module,
+        _make_sensor_descriptor(name="Identifier"),
+        MagicMock(spec=HbtnCoordinator),
+        0,
+        EKEY_ACCESS_DESCRIPTION,
+    )
+    entity.async_write_ha_state = MagicMock()
+    entity._handle_coordinator_update()
+    assert entity._attr_native_value == access
+    assert entity.options == list(ACCESS_KEYS)
 
 
 @pytest.fixture

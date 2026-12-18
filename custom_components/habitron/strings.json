@@ -240,6 +240,15 @@
           "right_pinky": "Right little finger"
         }
       },
+      "ekey_access": {
+        "name": "Access",
+        "state": {
+          "granted": "Granted",
+          "user_disabled": "User disabled",
+          "finger_disabled": "Finger not released",
+          "unknown": "Unknown finger"
+        }
+      },
       "wind": {
         "name": "Wind"
       },

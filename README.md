@@ -56,7 +56,7 @@ The integration covers every Habitron entity domain Home Assistant offers, excep
 - **cover**: blinds / shutter pairs with optional tilt and an auto-stop fail-safe at the endpoints
 - **binary_sensor**: switch inputs, motion and rain detectors, hub state, SC-Touch listening status
 - **event**: short-press / long-press / long-press-end on push-button inputs, ekey finger-print users
-- **sensor**: temperature, humidity, illuminance, AQI, wind / windpeak, ekey identifier and finger, logic counters, hub diagnostics, channel currents/voltages/timeouts, hub state status, frequencies, percentages
+- **sensor**: temperature, humidity, illuminance, AQI, wind / windpeak, ekey identifier, finger and access, logic counters, hub diagnostics, channel currents/voltages/timeouts, hub state status, frequencies, percentages
 - **number**: dimmer levels, analogue outputs, climate set-points
 - **select**: per-group daytime / alarm / group-mode, log-level
 - **climate**: per Smart Controller climate group, target-temperature + system-OK readback

@@ -240,6 +240,15 @@
           "right_pinky": "Kleiner Finger rechts"
         }
       },
+      "ekey_access": {
+        "name": "Zugang",
+        "state": {
+          "granted": "Freigegeben",
+          "user_disabled": "Benutzer gesperrt",
+          "finger_disabled": "Finger nicht freigegeben",
+          "unknown": "Unbekannter Finger"
+        }
+      },
       "wind": {
         "name": "Wind"
       },

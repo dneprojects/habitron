@@ -131,6 +131,9 @@
       "ekey_finger_name": {
         "default": "mdi:fingerprint"
       },
+      "ekey_access": {
+        "default": "mdi:shield-key"
+      },
       "wind": {
         "default": "mdi:weather-windy-variant"
       },
