@@ -1,17 +1,36 @@
 """Tests for the Habitron module-fault repair flow (repairs.py)."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from collections.abc import Awaitable, Callable
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
-from habitron_client import HabitronTimeoutError, Module, Router, SmartController
+from habitron_client import (
+    HabitronTimeoutError,
+    Module,
+    Router,
+    Sensor,
+    SetValue,
+    SmartController,
+)
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.repairs import (
+    process_repair_fix_flow,
+    start_repair_fix_flow,
+)
+from pytest_homeassistant.typing import ClientSessionGenerator
 
 from custom_components.habitron import repairs
 from custom_components.habitron.const import DOMAIN
 from custom_components.habitron.repairs import ModuleFaultRepairFlow, _channel_and_peers
+from homeassistant.components.repairs import DOMAIN as REPAIRS_DOMAIN
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
+
+RealSetup = Callable[..., Awaitable[tuple[MockConfigEntry, AsyncMock]]]
+ISSUE_ID = "module_fault_MOD-1"
 
 
 def _module(uid: str = "MOD-1", name: str = "Mod", addr: int = 5) -> Module:
@@ -242,3 +261,93 @@ async def test_power_cycle_unknown_channel_aborts(hass: HomeAssistant) -> None:
         result = await flow.async_step_init()
     assert result["type"] == "abort"
     assert result["reason"] == "channel_unknown"
+
+
+# ---------------------------------------------------------------------------
+# Through Home Assistant's flow manager, which rejects a step without handler
+# ---------------------------------------------------------------------------
+
+
+def _faulty_router(module: Module, mask: int, channel: list[int]) -> Router:
+    """Build a router with the faulty module and a healthy one."""
+    module.health.value = mask
+    router = Router(uid="rt_1")
+    router.modules = [
+        module,
+        Module(uid="MOD-2", addr=6, typ=b"\x0a\x01", name="Neighbor"),
+    ]
+    router.chan_list = [channel, [], [], []]
+    return router
+
+
+@pytest.mark.parametrize(
+    ("mask", "channel", "step", "option", "command"),
+    [
+        pytest.param(
+            0x10, [5], "confirm_restart", "restart", call.module_restart(5), id="fault"
+        ),
+        pytest.param(
+            0x01,
+            [5, 6],
+            "confirm_power_cycle",
+            "power_cycle",
+            call.power_cycle_channel(1),
+            id="unreachable_with_peers",
+        ),
+        pytest.param(
+            0x01,
+            [5],
+            "confirm_power_cycle_alone",
+            "power_cycle",
+            call.power_cycle_channel(1),
+            id="unreachable_alone",
+        ),
+    ],
+)
+async def test_fault_dialog_runs_its_command(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    hass_client: ClientSessionGenerator,
+    mask: int,
+    channel: list[int],
+    step: str,
+    option: str,
+    command: object,
+) -> None:
+    """The dialog opens and its first option sends the recovery command."""
+    assert await async_setup_component(hass, REPAIRS_DOMAIN, {})
+    module = Module(uid="MOD-1", addr=5, typ=b"\x0a\x01", name="Mod")
+    _entry, client = await real_setup(_faulty_router(module, mask, channel))
+    http = await hass_client()
+
+    menu = await start_repair_fix_flow(http, DOMAIN, ISSUE_ID)
+    assert menu["type"] == FlowResultType.MENU
+    assert menu["step_id"] == step
+    client.reset_mock()
+    result = await process_repair_fix_flow(
+        http, menu["flow_id"], {"next_step_id": option}
+    )
+
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert command in client.mock_calls
+
+
+async def test_room_controller_dialog_ignores_the_fault(
+    hass: HomeAssistant, real_setup: RealSetup, hass_client: ClientSessionGenerator
+) -> None:
+    """An unreachable room controller's dialog opens and ignores the issue."""
+    assert await async_setup_component(hass, REPAIRS_DOMAIN, {})
+    module = SmartController(uid="MOD-1", addr=5, typ=b"\x01\x02", name="Living")
+    module.sensors = [Sensor(name=f"S{i}", nmbr=i, type=2, value=0) for i in range(4)]
+    module.setvalues = [SetValue(name=f"T{i}", nmbr=i, value=20.0) for i in range(2)]
+    await real_setup(_faulty_router(module, 0x01, [5]))
+    http = await hass_client()
+
+    form = await start_repair_fix_flow(http, DOMAIN, ISSUE_ID)
+    assert form["step_id"] == "room_controller_unreachable"
+    result = await process_repair_fix_flow(http, form["flow_id"], {})
+
+    assert result["reason"] == "ignored"
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_ID)
+    assert issue is not None
+    assert issue.dismissed_version is not None

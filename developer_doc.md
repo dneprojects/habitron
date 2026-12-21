@@ -4,6 +4,14 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## Unreleased
+
+- `ModuleFaultRepairFlow` showed the menu `confirm_power_cycle_alone` without an
+  `async_step_` method of that name; HA's flow manager rejects such a step
+  (since 3.4.10b1). The step now exists and shows the same menu. The fault
+  dialogs are tested through the repairs HTTP API, as direct step calls skip
+  that check.
+
 ## v3.5.3
 
 - ekey finger byte (habitron_client 2.10.0, `decode_press`): bit 7 = user

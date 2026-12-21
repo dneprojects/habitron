@@ -174,6 +174,12 @@ class ModuleFaultRepairFlow(RepairsFlow):
             },
         )
 
+    async def async_step_confirm_power_cycle_alone(
+        self, user_input: dict[str, str] | None = None
+    ) -> RepairsFlowResult:
+        """Same menu for a module without peers; HA requires a handler per step."""
+        return await self.async_step_confirm_power_cycle()
+
     async def async_step_power_cycle(
         self, user_input: dict[str, str] | None = None
     ) -> RepairsFlowResult:

@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## Unreleased
+- Fixed: the repair dialog of an unreachable module that is alone on its channel did not open.
+
 ## v3.5.3
 - Needs habitron_client 2.10.0.
 - New: ekey sensor "Access" shows whether a press was granted, the user is disabled, the finger is not released or unknown.
