@@ -3,7 +3,10 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
-## Unreleased
+## v3.5.4
+- Needs habitron_client 2.10.1.
+- Fixed: color LEDs keep their last color over a restart of Home Assistant, even if the module reports none.
+- Fixed: corner LEDs that are off no longer show as on for some seconds when the ambient light changes.
 - Fixed: the repair dialog of an unreachable module that is alone on its channel did not open.
 
 ## v3.5.3

@@ -4,8 +4,17 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
-## Unreleased
+## v3.5.4
 
+- `HbtnColorLight` stores colour and brightness as extra restore data and takes
+  them back when the module reports 0/0/0. A Smart Controller Touch clears its
+  RGB status at every start and reports it only on a change, and a restarted
+  router starts with an empty mirror, so the bus colour can be missing. The
+  state of a light that is off carries no colour, hence the extra data.
+- habitron_client 2.10.1: the RGB colour event no longer sets `is_on`. The
+  module always reports all five LEDs, and the router raises a colour event for
+  each one that differs from its mirror, also for LEDs that are off. On and off
+  have events of their own, sent before the colour event.
 - `ModuleFaultRepairFlow` showed the menu `confirm_power_cycle_alone` without an
   `async_step_` method of that name; HA's flow manager rejects such a step
   (since 3.4.10b1). The step now exists and shows the same menu. The fault
