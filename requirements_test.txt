@@ -36,6 +36,9 @@ habitron_client>=2.10.1
 #                                             + gazetteer-matcher
 #                                             (pulled via assist_pipeline)
 #
+# habluetooth comes in without a version; the test harness patches its
+# internals, so it needs the version from HA's package_constraints.txt.
+#
 # Versions are taken verbatim from the component manifests of the HA version
 # pinned above -- read them out of the installed wheel rather than guessing:
 #   python -c "import homeassistant,pathlib,json; ...components/<c>/manifest.json"
@@ -50,6 +53,7 @@ gazetteer-matcher==1.1.0
 pymicro-vad==1.0.1
 pyspeex-noise==1.0.2
 aiohasupervisor==0.11.0
+habluetooth==7.2.1
 
 # Lint + type-check tooling. ruff is pinned to the exact version HA core
 # pins (requirements_test_pre_commit.txt) so that "clean here" == "clean in
