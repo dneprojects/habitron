@@ -13,6 +13,7 @@ from homeassistant.components.light import (
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoredExtraData, RestoreEntity
 
 from ._helpers import (
     HabitronEntity,
@@ -141,7 +142,7 @@ class DimmedOutput(SwitchedLight):
         )
 
 
-class HbtnColorLight(HabitronEntity, LightEntity):
+class HbtnColorLight(HabitronEntity, LightEntity, RestoreEntity):
     """Representation of a Habitron RGB colour LED."""
 
     _module: Module
@@ -170,6 +171,25 @@ class HbtnColorLight(HabitronEntity, LightEntity):
         self._rgb_color: tuple[int, int, int] = (255, 255, 255)
         self._attr_unique_id: str | None = f"{module.uid}_rgb_led_{led.nmbr}"
         self._sync_color()
+
+    @property
+    def extra_restore_state_data(self) -> RestoredExtraData:
+        """Keep the last colour; the state of a light that is off has none."""
+        return RestoredExtraData(
+            {ATTR_RGB_COLOR: list(self._rgb_color), ATTR_BRIGHTNESS: self._brightness}
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last colour if the module reports none."""
+        await super().async_added_to_hass()
+        if any(self._led.rgb[:3]):
+            return
+        if (stored := await self.async_get_last_extra_data()) is None:
+            return
+        data = stored.as_dict()
+        red, green, blue = data[ATTR_RGB_COLOR]
+        self._rgb_color = (red, green, blue)
+        self._brightness = data[ATTR_BRIGHTNESS]
 
     @property
     def is_on(self) -> bool | None:

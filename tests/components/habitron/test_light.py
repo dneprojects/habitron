@@ -2,6 +2,7 @@
 
 from habitron_client import HabitronError
 import pytest
+from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 
 from custom_components.habitron.const import DOMAIN
 from custom_components.habitron.light import DimmedOutput, HbtnColorLight, SwitchedLight
@@ -13,10 +14,11 @@ from homeassistant.components.light import (
     SERVICE_TURN_ON,
     ColorMode,
 )
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, STATE_ON
-from homeassistant.core import HomeAssistant
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_FRIENDLY_NAME, STATE_OFF, STATE_ON
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.restore_state import async_get as async_get_restore_data
 
 from .actuator_models import (
     TOUCH_ADDR,
@@ -201,6 +203,63 @@ async def test_color_light_keeps_colour_while_off(
         blocking=True,
     )
     client.set_rgbval.assert_awaited_once_with(TOUCH_ADDR, 0, [100, 50, 1])
+
+
+async def test_color_light_stores_colour_while_off(
+    hass: HomeAssistant, real_setup: RealSetup
+) -> None:
+    """The last colour is stored although the light is off and reports none."""
+    module = touch_controller()
+    entry, _client = await real_setup(router_with(module))
+    module.color_leds[0].is_on = False
+    module.color_leds[0].rgb = [0, 0, 0, 0]
+    module.color_leds[0].notify()
+    entity_id = entity_id_of(hass, LIGHT_DOMAIN, AMBIENT_UID)
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    stored = async_get_restore_data(hass).async_get_stored_state(entity_id)
+    assert stored is not None and stored.extra_data is not None
+    assert stored.extra_data.as_dict() == {
+        ATTR_RGB_COLOR: [255, 128, 0],
+        ATTR_BRIGHTNESS: 100,
+    }
+
+
+@pytest.mark.parametrize(
+    ("bus_colour", "sent"),
+    [
+        pytest.param([0, 0, 0, 0], [100, 50, 1], id="module_reports_none"),
+        pytest.param([0, 80, 0, 0], [1, 80, 1], id="module_colour_wins"),
+    ],
+)
+async def test_color_light_restores_colour(
+    hass: HomeAssistant,
+    real_setup: RealSetup,
+    bus_colour: list[int],
+    sent: list[int],
+) -> None:
+    """The stored colour comes back unless the module reports one."""
+    entity_id = "light.touch_color_ambient"
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State(entity_id, STATE_OFF),
+                {ATTR_RGB_COLOR: [255, 128, 0], ATTR_BRIGHTNESS: 100},
+            )
+        ],
+    )
+    module = touch_controller()
+    module.color_leds[0].rgb = bus_colour
+    _entry, client = await real_setup(router_with(module))
+    assert entity_id_of(hass, LIGHT_DOMAIN, AMBIENT_UID) == entity_id
+
+    await hass.services.async_call(
+        LIGHT_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: entity_id}, blocking=True
+    )
+
+    client.set_rgbval.assert_awaited_once_with(TOUCH_ADDR, 0, sent)
 
 
 async def test_command_error_is_translated(
