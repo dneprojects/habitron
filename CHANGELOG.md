@@ -3,7 +3,8 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
-## Unreleased
+## v3.5.5b1
+- Beta. Needs habitron_client 2.11.0.
 - New: the Smart Training app runs only while the installation has a Smart Controller Touch; if you stop it yourself, it stays stopped.
 - New: with Smart Training, the wake word clips of the Smart Touch panels go to the app, and the panels get the wake word models trained from them (panel app with support for it).
 - New: Smart Training pauses during voice commands and backups.

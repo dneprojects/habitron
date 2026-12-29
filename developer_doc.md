@@ -4,10 +4,9 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
-## Unreleased
+## v3.5.5b1
 
-- Needs a habitron_client with `send_training_info()` (after 2.10.1); the
-  requirement in `manifest.json` has to be raised with the release.
+- Needs habitron_client 2.11.0 (`send_training_info()`).
 - New package `smart_training`. `app.py` starts and stops the Smart Training app through the
   Supervisor (`aiohasupervisor`; `hassio` is an after-dependency now). Only for a
   hub that is an app of this machine: `is_addon`, and its slug, once known, must
