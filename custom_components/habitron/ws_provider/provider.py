@@ -89,11 +89,17 @@ class HabitronWebRTCProvider:
     """WebRTC and Voice provider that forwards commands to connected Flutter clients."""
 
     def __init__(
-        self, hass: HomeAssistant, hbtn_rt: Router, entry_id: str | None = None
+        self,
+        hass: HomeAssistant,
+        hbtn_rt: Router,
+        entry_id: str | None = None,
+        *,
+        is_addon: bool = False,
     ) -> None:
         """Initialize the provider."""
         self.hass = hass
         self.rtr = hbtn_rt
+        self.is_addon = is_addon
         self.bindings = PanelBindings(hass, entry_id)
 
         # State is managed within the class instance.

@@ -94,14 +94,18 @@ class DeviceReport:
         self._told = None
 
     async def async_update(
-        self, stream_name: str, wake_word: str | None, base_id: str | None, module: str
+        self,
+        stream_name: str,
+        wake_word: str | None,
+        base_id: str | None,
+        module: str | None,
     ) -> None:
         """Note what a panel reported; without both names there is nothing to train."""
-        device = (
-            {"wake_word": wake_word, "base_id": base_id, "module": module}
-            if wake_word and base_id and NAME.match(wake_word) and NAME.match(base_id)
-            else None
-        )
+        device: dict[str, str] | None = None
+        if wake_word and base_id and NAME.match(wake_word) and NAME.match(base_id):
+            device = {"wake_word": wake_word, "base_id": base_id}
+            if module is not None:
+                device["module"] = module
         known = self._training.devices
         if stream_name in known and known[stream_name] == device:
             return

@@ -274,6 +274,7 @@ def real_setup(
         router: Router,
         *,
         is_addon: bool = False,
+        mac: str = MOCK_MAC,
         prepare: Callable[[MockConfigEntry], object] = lambda _entry: None,
     ) -> tuple[MockConfigEntry, AsyncMock]:
         # Whether the hub runs as an add-on is reported by the hub itself, in
@@ -285,12 +286,19 @@ def real_setup(
                 **MOCK_SMHUB_INFO["software"],
                 "type": "Smart Hub App" if is_addon else "Smart Hub",
             },
+            "hardware": {
+                **MOCK_SMHUB_INFO["hardware"],
+                "network": {
+                    **MOCK_SMHUB_INFO["hardware"]["network"],
+                    "lan mac": mac,
+                },
+            },
         }
 
         entry = MockConfigEntry(
             domain=DOMAIN,
             title=MOCK_NAME,
-            unique_id=MOCK_UID,
+            unique_id=mac.replace(":", "").lower(),
             data=MOCK_CONFIG_DATA,
             options=MOCK_CONFIG_OPTIONS,
         )

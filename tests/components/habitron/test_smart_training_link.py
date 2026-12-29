@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 from freezegun.api import FrozenDateTimeFactory
-from habitron_client import HabitronBusError, HabitronConnectionError
+from habitron_client import HabitronBusError, HabitronConnectionError, Router
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import (
@@ -203,9 +203,11 @@ def setup_hub(
             entry, data={**entry.data, KEY_PAIRING: "ab" * 32}
         )
 
-    async def _setup(**kwargs: Any) -> tuple[MockConfigEntry, AsyncMock]:
+    async def _setup(
+        router: Router | None = None, **kwargs: Any
+    ) -> tuple[MockConfigEntry, AsyncMock]:
         result = await real_setup(
-            router_with(touch_controller()),
+            router or router_with(touch_controller()),
             **{"is_addon": True, "prepare": _pair, **kwargs},
         )
         register_handlers(hass)
@@ -250,11 +252,11 @@ def connect_panel(
 ) -> Callable[..., Awaitable[Panel]]:
     """Return a function that connects the panel app."""
 
-    async def _connect(**fields: Any) -> Panel:
+    async def _connect(stream_name: str = TOUCH_STREAM, **fields: Any) -> Panel:
         panel = Panel(hass, await hass_ws_client(hass))
         result = await panel.call(
             "register_stream",
-            stream_name=TOUCH_STREAM,
+            stream_name=stream_name,
             version="1.6.0",
             **(fields or PANEL),
         )
@@ -681,6 +683,43 @@ async def test_devices_are_known_after_a_restart(
     assert DEVICES["devices"][0] in app.of("PUT /v1/devices")[0]["devices"]
     await tick(REPORT_INTERVAL)
     assert app.of("PUT /v1/devices")[-1] == DEVICES
+
+
+async def test_address_only_for_panels_of_the_hub_app(
+    setup_hub: RealSetup,
+    app: TrainingApp,
+    hass_storage: dict[str, Any],
+    connect_panel: Callable[..., Awaitable[Panel]],
+) -> None:
+    """The app hub would take the address of another hub's panel for its own."""
+    other = touch_controller()
+    other.uid, other.name = "mod_other", "Other"
+    other_router = router_with(other)
+    other_router.uid = "rt_other"
+    other_stream = f"other_{TOUCH_ADDR}"
+    known = {
+        key: value for key, value in DEVICES["devices"][0].items() if key != "device"
+    }
+    hass_storage[STORE_KEY] = _stored(SIGN_ON)
+    # Stored by 3.5.5b1, which named the address of every panel.
+    hass_storage[STORE_KEY]["data"]["devices"] = {
+        TOUCH_STREAM: known,
+        other_stream: known,
+    }
+    await setup_hub(other_router, is_addon=False, mac="AA:BB:CC:DD:EE:01")
+    await setup_hub()
+    await connect_panel()
+    await connect_panel(other_stream)
+
+    without = {key: value for key, value in known.items() if key != "module"}
+    told = [body["devices"] for body in app.of("PUT /v1/devices")]
+    assert told[-1] == [{"device": other_stream, **without}, *DEVICES["devices"]]
+    # A panel missing in between would end its training.
+    assert all(len(devices) == 2 for devices in told)
+    assert hass_storage[STORE_KEY]["data"]["devices"] == {
+        TOUCH_STREAM: known,
+        other_stream: without,
+    }
 
 
 async def test_unreachable_app_gets_the_devices_later(

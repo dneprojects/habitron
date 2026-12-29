@@ -146,7 +146,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
     await coordinator.async_config_entry_first_refresh()
     async_clear_refused(hass, entry)
 
-    provider = HabitronWebRTCProvider(hass, coordinator.router, entry.entry_id)
+    provider = HabitronWebRTCProvider(
+        hass, coordinator.router, entry.entry_id, is_addon=coordinator.is_addon
+    )
     entry.async_on_unload(provider.async_close)
     await provider.async_load_bindings()
     coordinator.ws_provider = provider

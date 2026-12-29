@@ -155,7 +155,8 @@ class TrainingService:
                     stream_name,
                     wake_word,
                     nets.base_id if nets else None,
-                    str(module.addr),
+                    # The hub app looks the address up among its own modules.
+                    str(module.addr) if provider.is_addon else None,
                 )
             break
         await self._async_send_devices()
