@@ -144,16 +144,20 @@ class TrainingService:
 
     async def _async_update_device(self, stream_name: str) -> None:
         for provider in loaded_providers(self._hass):
-            if (module := provider.module_by_stream(stream_name)) is not None:
+            if (module := provider.module_by_stream(stream_name)) is None:
+                continue
+            wake_word = provider.active_wake_word(stream_name)
+            nets = provider.wake_word_nets.get(stream_name)
+            # A panel still loading its net names none yet. Taking it off the list
+            # meanwhile would cancel a running training.
+            if not (nets and nets.custom and nets.base_id is None and wake_word):
                 await self._devices.async_update(
                     stream_name,
-                    provider.active_wake_word(stream_name),
-                    provider.wake_word_nets[stream_name].base_id
-                    if stream_name in provider.wake_word_nets
-                    else None,
+                    wake_word,
+                    nets.base_id if nets else None,
                     str(module.addr),
                 )
-                break
+            break
         await self._async_send_devices()
 
     async def _async_send_devices(self) -> None:

@@ -44,7 +44,9 @@ rationale and implementation detail for each release.
   moved at the sign-on; an interrupted move goes on with the next one.
 - `reports.py`: `PUT /v1/devices` always carries all panels, also those not
   connected since the restart (kept in the store). Panels without
-  `wake_word_base_id` are left out. Calls that fail are repeated every 5 minutes.
+  `wake_word_base_id` are left out; a panel that takes nets but does not name its
+  own yet is still loading and keeps its last entry, since a missing one makes the
+  app cancel a running training. Calls that fail are repeated every 5 minutes.
 - Pauses: one task per reason sends pause and resume in order and renews the pause
   after 75 % of its time (`voice` 60 s, `backup` 600 s). No caller waits for it.
   Backups are seen through the backup manager of Home Assistant only, not those

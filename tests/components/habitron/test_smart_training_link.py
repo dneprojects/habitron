@@ -645,6 +645,26 @@ async def test_devices_are_reported_on_every_change(
     assert app.of("PUT /v1/devices")[1:] == [{"devices": []}, {"devices": []}]
 
 
+async def test_loading_panel_stays_on_the_list(
+    hass: HomeAssistant,
+    setup_hub: RealSetup,
+    sign_on: SignOn,
+    app: TrainingApp,
+    connect_panel: Callable[..., Awaitable[Panel]],
+) -> None:
+    """A restarted panel app names its net late; that ends no training."""
+    await setup_hub()
+    await sign_on()
+    await connect_panel()
+    loading = {key: PANEL[key] for key in PANEL if key != "wake_word_base_id"}
+    panel = await connect_panel(**loading)
+    assert app.of("PUT /v1/devices") == [DEVICES]
+    # Switched off, there is no net to wait for.
+    await panel.call("wake_words", **{**loading, "active_wake_words": []})
+    await _settle(hass)
+    assert app.of("PUT /v1/devices") == [DEVICES, {"devices": []}]
+
+
 async def test_devices_are_known_after_a_restart(
     setup_hub: RealSetup, app: TrainingApp, hass_storage: dict[str, Any], tick: Tick
 ) -> None:
