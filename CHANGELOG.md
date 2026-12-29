@@ -3,6 +3,9 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## Unreleased
+- New: the Smart Training app runs only while the installation has a Smart Controller Touch; if you stop it yourself, it stays stopped.
+
 ## v3.5.4
 - Needs habitron_client 2.10.1.
 - Fixed: color LEDs keep their last color over a restart of Home Assistant, even if the module reports none.

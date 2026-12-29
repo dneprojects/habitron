@@ -4,6 +4,27 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## Unreleased
+
+- New `smart_training.py`: starts and stops the Smart Training app through the
+  Supervisor (`aiohasupervisor`; `hassio` is an after-dependency now). Only for a
+  hub that is an app of this machine: `is_addon`, and its slug, once known, must
+  be among the installed apps. The app has `boot: manual`, so nothing else starts
+  it after a host restart.
+- Wanted while `router.modules` holds a module with `is_touch`, reachable or not.
+  An empty module list changes nothing.
+- Checked after setup, on every Supervisor event of the app and every 5 minutes
+  (new installation, lost event, Supervisor error).
+- The user's stop is a change from running to `stopped` that this integration did
+  not cause, while the Supervisor is `running`. The Supervisor sets `shutdown` or
+  `freeze` before it stops apps for a shutdown or backup. It is kept in
+  `.storage/habitron.smart_training` and cleared once the app runs again, which
+  also covers a restart or an update of the app.
+- An app killed on a stop that took too long reports `error`, just like a crash.
+  It is not started again until the next start of Home Assistant.
+- `async_step_hassio` took the app's sign-on for the Smart Energy Agent and raised
+  a KeyError. It now aborts; the sign-on data is not used yet.
+
 ## v3.5.4
 
 - `HbtnColorLight` stores colour and brightness as extra restore data and takes

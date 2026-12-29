@@ -186,9 +186,12 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_hassio(
         self, discovery_info: HassioServiceInfo
     ) -> config_entries.ConfigFlowResult:
-        """Handle the discovery of the Smart Energy Agent or SmartHub app."""
+        """Handle the discovery of one of the Habitron apps."""
         if "smarthub" in discovery_info.config:
             return await self._async_hub_pairing(discovery_info.config["smarthub"])
+        if "smart_training" in discovery_info.config:
+            # Belongs to the SmartHub entry; nothing for the user to add.
+            return self.async_abort(reason="smart_training")
         config = discovery_info.config.get("sea", discovery_info.config)
         self._sea = {
             CONF_ENTRY_TYPE: ENTRY_TYPE_SEA,

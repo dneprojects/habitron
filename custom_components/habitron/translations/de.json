@@ -7,6 +7,7 @@
       "reconfigure_successful": "Die Neukonfiguration war erfolgreich",
       "unknown": "Unerwarteter Fehler",
       "sea_not_supported": "Der Smart Energy Agent wird von seinem Add-on eingerichtet.",
+      "smart_training": "Smart Training gehört zum SmartHub und braucht keine Einrichtung.",
       "invalid_discovery": "Die SmartHub-App hat unvollständige Kopplungsdaten gesendet.",
       "cannot_connect": "Keine Verbindung zum SmartHub",
       "no_mac_address": "Der SmartHub hat keine MAC-Adresse gemeldet. Home Assistant braucht sie, um Hubs voneinander zu unterscheiden. Bitte aktualisieren Sie die SmartHub-Software.",

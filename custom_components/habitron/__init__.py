@@ -27,6 +27,7 @@ from .health import async_remove_module_issues, async_setup_module_health_issues
 from .pairing import async_clear_refused, async_remove_issues
 from .sea import SeaConfigEntry, async_setup_sea_entry, async_unload_sea_entry
 from .services import async_setup_services
+from .smart_training import async_setup_smart_training
 from .ws_provider import HabitronWebRTCProvider
 from .ws_provider.binding import async_remove_bindings
 
@@ -181,6 +182,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
     async_setup_module_health_issues(hass, entry, coordinator)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    async_setup_smart_training(hass, entry, coordinator)
 
 
 @callback
