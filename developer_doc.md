@@ -4,6 +4,15 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## v3.5.5b2
+
+- `PUT /v1/devices` carries `module` only for panels of a hub that is an app of
+  this machine (`is_addon`, now known to the provider). The hub app looks the
+  address up among its own modules, so the address of a panel at another hub
+  gave the name of an unrelated module. The field is left out, not empty.
+- An entry stored by 3.5.5b1 keeps its address until its panel registers again.
+  The panel stays on the list meanwhile, so no running training is cancelled.
+
 ## v3.5.5b1
 
 - Needs habitron_client 2.11.0 (`send_training_info()`).

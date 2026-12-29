@@ -3,6 +3,10 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
+## v3.5.5b2
+- Beta. Needs habitron_client 2.11.0.
+- Fixed: Smart Training showed a Smart Touch of a second SmartHub under the name of a module of the SmartHub app.
+
 ## v3.5.5b1
 - Beta. Needs habitron_client 2.11.0.
 - New: the Smart Training app runs only while the installation has a Smart Controller Touch; if you stop it yourself, it stays stopped.
