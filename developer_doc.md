@@ -4,7 +4,7 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
-## Unreleased
+## v3.5.5b3
 
 - `nets.py` passes `trial` of `desired.json` on in `habitron/wake_word_model`:
   `min_false`, `false_factor` and `min_calls`, finite numbers above 0. Always

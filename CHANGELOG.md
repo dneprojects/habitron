@@ -3,7 +3,8 @@
 User-facing release notes. For the detailed technical changelog see
 [`developer_doc.md`](developer_doc.md).
 
-## Unreleased
+## v3.5.5b3
+- Beta. Needs habitron_client 2.11.0.
 - New: a new wake word model from Smart Training can be used at once, with the previous one running along as a check (needs a Smart Training app and a panel app with support for it).
 
 ## v3.5.5b2
