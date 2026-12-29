@@ -933,6 +933,7 @@ async def test_panel_gets_both_nets(
         "stage": "shadow",
         **_told(new),
         "active": _told(old),
+        "trial": None,
     }
     assert await panel.told() == [wish]
 
@@ -959,6 +960,83 @@ async def test_panel_gets_both_nets(
     _publish(share, "base", {})
     await tick(NETS_INTERVAL)
     assert await panel.told() == [BASE]
+
+
+async def test_trial_reaches_the_panel(
+    setup_hub: RealSetup,
+    sign_on: SignOn,
+    app: TrainingApp,
+    share: Path,
+    connect_panel: Callable[..., Awaitable[Panel]],
+    tick: Tick,
+) -> None:
+    """The limits of a trial are passed on, also when only they change."""
+    new, old = _net(share, NEW_NET, b"new"), _net(share, OLD_NET, b"old")
+    trial = {"min_false": 3, "false_factor": 2.0, "min_calls": 5}
+    _publish(share, "shadow", new, active=old, trial=trial)
+    await setup_hub()
+    await sign_on()
+    panel = await connect_panel()
+    wish = {
+        "wake_word": WAKE_WORD,
+        "stage": "shadow",
+        **_told(new),
+        "active": _told(old),
+        "trial": trial,
+    }
+    assert await panel.told() == [wish]
+    await tick(NETS_INTERVAL)
+    assert await panel.told() == []
+
+    changed = {**trial, "min_calls": 6}
+    _publish(share, "shadow", new, active=old, trial={**changed, "later": 1})
+    await tick(NETS_INTERVAL)
+    assert await panel.told() == [{**wish, "trial": changed}]
+    _publish(share, "shadow", new, active=old, trial=None)
+    await tick(NETS_INTERVAL)
+    assert await panel.told() == [{**wish, "trial": None}]
+    # The control may be the shipped net.
+    _publish(share, "shadow", new, active=None, trial=trial)
+    await tick(NETS_INTERVAL)
+    assert await panel.told() == [{**wish, "active": None, "trial": trial}]
+    _publish(share, "active", new, trial=trial)
+    await tick(NETS_INTERVAL)
+    assert await panel.told() == [
+        {**wish, "stage": "active", "active": None, "trial": None}
+    ]
+
+
+@pytest.mark.parametrize(
+    "trial",
+    [
+        True,
+        [3, 2.0, 5],
+        {},
+        {"min_false": 3, "false_factor": 2.0},
+        {"min_false": 0, "false_factor": 2.0, "min_calls": 5},
+        {"min_false": 3, "false_factor": -2.0, "min_calls": 5},
+        {"min_false": 3, "false_factor": float("inf"), "min_calls": 5},
+        {"min_false": 3, "false_factor": float("nan"), "min_calls": 5},
+        {"min_false": 10**400, "false_factor": 2.0, "min_calls": 5},
+        {"min_false": True, "false_factor": 2.0, "min_calls": 5},
+        {"min_false": 3, "false_factor": "2", "min_calls": 5},
+    ],
+    ids=lambda trial: str(trial)[:60],
+)
+def test_unusable_trial_is_left_out(share: Path, trial: object) -> None:
+    """The new net then runs along as it does without a trial."""
+    new, old = _net(share, NEW_NET, b"new"), _net(share, OLD_NET, b"old")
+    _publish(share, "shadow", new, active=old, trial=trial)
+    wish = nets.read_wish(share, WAKE_WORD)
+    assert wish is not None
+    assert wish.payload == {
+        "wake_word": WAKE_WORD,
+        "stage": "shadow",
+        **_told(new),
+        "active": _told(old),
+        "trial": None,
+    }
+    assert [net.version for net in wish.nets] == [NEW_NET, OLD_NET]
 
 
 async def test_wish_after_every_registration(
@@ -996,6 +1074,7 @@ async def test_wish_after_every_registration(
         {"sha256": "0" * 64},
         {"sha256": "x"},
         {"threshold": float("nan")},
+        {"threshold": 10**400},
         {"mel_step": True},
         {"active": "p19b"},
         {"active": {"version": OLD_NET}},

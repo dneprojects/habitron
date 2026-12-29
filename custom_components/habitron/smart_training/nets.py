@@ -22,6 +22,8 @@ _SHADOW: Final = "shadow"
 _ACTIVE: Final = "active"
 _CHECKSUM: Final = re.compile(r"[0-9a-f]{64}")
 _MAX_BYTES: Final = 10_000_000
+# When a panel goes back to its former net while a new one is on trial.
+_TRIAL: Final = ("min_false", "false_factor", "min_calls")
 # The app may replace the file while it is read.
 _TRIES: Final = 3
 
@@ -61,6 +63,29 @@ def base_wish(wake_word: str) -> Wish:
     return Wish({"wake_word": wake_word, "stage": _BASE})
 
 
+def _is_number(value: object) -> bool:
+    """Return whether a JSON value is a finite number."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _trial(entry: object) -> dict[str, Any] | None:
+    """Return the limits of a trial; None if there is none or it is unusable."""
+    if entry is None:
+        return None
+    if isinstance(entry, dict) and all(
+        _is_number(entry.get(name)) and entry[name] > 0 for name in _TRIAL
+    ):
+        return {name: entry[name] for name in _TRIAL}
+    # The net is still good to run along without deciding.
+    _LOGGER.debug("Trial of a net ignored: %s", entry)
+    return None
+
+
 def _net(folder: Path, entry: object) -> tuple[dict[str, Any], Net]:
     """Check one net: names, values and file."""
     if not isinstance(entry, dict):
@@ -69,12 +94,7 @@ def _net(folder: Path, entry: object) -> tuple[dict[str, Any], Net]:
         if not isinstance(entry.get(name), str) or not NAME.match(entry[name]):
             raise ValueError(f"invalid {name}")
     for name in ("threshold", "mel_step", "confirm_offset_ms"):
-        value = entry.get(name)
-        if (
-            not isinstance(value, (int, float))
-            or isinstance(value, bool)
-            or not math.isfinite(value)
-        ):
+        if not _is_number(entry.get(name)):
             raise ValueError(f"invalid {name}")
     size, checksum = entry.get("bytes"), entry.get("sha256")
     if type(size) is not int or not 0 < size <= _MAX_BYTES:
@@ -110,7 +130,13 @@ def _parse(folder: Path, wake_word: str, raw: bytes) -> Wish:
     if stage not in (_SHADOW, _ACTIVE):
         raise ValueError("unknown stage")
     values, net = _net(folder, data)
-    payload = {"wake_word": wake_word, "stage": stage, **values, "active": None}
+    payload = {
+        "wake_word": wake_word,
+        "stage": stage,
+        **values,
+        "active": None,
+        "trial": _trial(data.get("trial")) if stage == _SHADOW else None,
+    }
     if stage == _ACTIVE or data.get("active") is None:
         return Wish(payload, (net,))
     payload["active"], active = _net(folder, data["active"])

@@ -4,6 +4,18 @@ Detailed, technical changelog for developers. End-user-facing release notes live
 in [`CHANGELOG.md`](CHANGELOG.md) as concise one-liners; this file keeps the full
 rationale and implementation detail for each release.
 
+## Unreleased
+
+- `nets.py` passes `trial` of `desired.json` on in `habitron/wake_word_model`:
+  `min_false`, `false_factor` and `min_calls`, finite numbers above 0. Always
+  present beside a net, null unless the stage is `shadow`. With it the new net
+  decides and the one under `active`, or the shipped one, runs along.
+- An unusable `trial` becomes null instead of making the whole wish unusable: the
+  net itself is good, so it runs along without deciding, as before.
+- A change of `trial` alone is a new wish and is sent at the next look.
+- A number too large for a float no longer raises an OverflowError in the check
+  of a net; the wish is unusable then, like one with any other wrong value.
+
 ## v3.5.5b2
 
 - `PUT /v1/devices` carries `module` only for panels of a hub that is an app of
