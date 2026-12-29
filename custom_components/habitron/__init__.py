@@ -183,7 +183,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HabitronConfigEntry) -> 
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    async_setup_smart_training(hass, entry, coordinator)
+    await async_setup_smart_training(hass, entry, coordinator)
 
 
 @callback

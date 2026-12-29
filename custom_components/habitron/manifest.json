@@ -2,7 +2,7 @@
   "domain": "habitron",
   "name": "Habitron",
   "categories": ["hubs_protocols.building_automation"],
-  "after_dependencies": ["hassio", "recorder"],
+  "after_dependencies": ["backup", "hassio", "recorder"],
   "codeowners": ["@dneprojects"],
   "config_flow": true,
   "dependencies": [

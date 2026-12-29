@@ -16,6 +16,9 @@ from homeassistant.components import tts
 from homeassistant.components.assist_pipeline import PipelineEvent, PipelineEventType
 from homeassistant.components.websocket_api import ActiveConnection
 from homeassistant.core import Context, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+
+from ..smart_training.const import SIGNAL_VOICE_RUN
 
 if TYPE_CHECKING:
     from .provider import HabitronWebRTCProvider
@@ -130,6 +133,7 @@ async def run_voice_pipeline(
     question: asyncio.Event | None = None
     run = PanelRun(provider, stream_name)
     satellite = provider.assist_satellites.get(stream_name)
+    async_dispatcher_send(provider.hass, SIGNAL_VOICE_RUN, True)
     try:
         if satellite is None:
             _LOGGER.warning("No assist satellite for stream '%s'", stream_name)
@@ -171,6 +175,7 @@ async def run_voice_pipeline(
         )
         last_err = str(err)
     finally:
+        async_dispatcher_send(provider.hass, SIGNAL_VOICE_RUN, False)
         if run.tts_task is not None and not run.tts_task.done():
             run.tts_task.cancel()
         if satellite is not None:

@@ -59,6 +59,7 @@ from .pairing import (
     async_report_refused,
     entry_secret,
 )
+from .smart_training.hub import async_send_to_hub
 
 if TYPE_CHECKING:
     from .ws_provider import HabitronWebRTCProvider
@@ -169,6 +170,9 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
         self.auth_refused: bool = False
         # The hub signs in with a pairing secret (from its info).
         self.hub_pairs: bool = False
+        # Data of Smart Training the hub has got; it may not know the command.
+        self.training_sent: dict[str, Any] | None = None
+        self.training_unknown: bool = False
 
         self.base_url: str = ""
         self.ws_provider: HabitronWebRTCProvider | None = None
@@ -334,6 +338,7 @@ class HbtnCoordinator(DataUpdateCoordinator[HbtnData]):
             await self.reinit_hub(0)
             # Entries created by the core integration carry no token.
             await self.send_network_info(self.entry.data.get(KEY_TOKEN, ""))
+            await async_send_to_hub(self.hass, self)
             self.router = await async_build_system(self.client, b_uid=self.uid)
             # Stream name the panel entities address the Touch client by.
             for module in self.router.modules:

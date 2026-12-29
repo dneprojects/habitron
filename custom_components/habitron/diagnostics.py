@@ -10,6 +10,7 @@ from homeassistant.helpers.device_registry import DeviceEntry
 from .const import CONF_ENTRY_TYPE, ENTRY_TYPE_SEA, KEY_PAIRING, KEY_TOKEN
 from .coordinator import HabitronConfigEntry
 from .sea import SeaCoordinator
+from .smart_training import async_get_training
 
 REDACT_KEYS = {
     CONF_TOKEN,
@@ -112,6 +113,14 @@ async def async_get_config_entry_diagnostics(
         },
         "modules": [_module_summary(m) for m in router.modules],
     }
+    if coordinator.is_addon:
+        training = await async_get_training(hass)
+        data["smart_training"] = {
+            "app": async_redact_data(training.hub_info or {}, {"key"}),
+            "removed": training.removed,
+            "stopped_by_user": training.stopped_by_user,
+            "devices": training.devices,
+        }
     return _scrub_uid(data, coordinator.uid) if coordinator.uid else data
 
 

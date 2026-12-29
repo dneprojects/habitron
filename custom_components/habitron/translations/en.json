@@ -988,6 +988,10 @@
     "hub_update_for_pairing": {
       "title": "Update SmartHub {name}",
       "description": "SmartHub {version} cannot pair with the integration yet. Update the SmartHub app."
+    },
+    "smart_training_version": {
+      "title": "Update Smart Training",
+      "description": "Smart Training {version} and this version of the integration do not fit together, so the wake word is not trained further. Update both."
     }
   },
   "device_automation": {

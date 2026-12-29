@@ -51,6 +51,7 @@ from .const import (
 from .coordinator import HabitronConfigEntry, async_hub_macs
 from .pairing import entry_secret, valid_secret
 from .sea import SEA_NAME
+from .smart_training import async_get_training
 
 if TYPE_CHECKING:
     from .ws_provider.binding import PanelBindings
@@ -191,6 +192,11 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return await self._async_hub_pairing(discovery_info.config["smarthub"])
         if "smart_training" in discovery_info.config:
             # Belongs to the SmartHub entry; nothing for the user to add.
+            training = await async_get_training(self.hass)
+            try:
+                await training.async_sign_on(discovery_info.config["smart_training"])
+            except ValueError as err:
+                _LOGGER.warning("Sign-on of Smart Training refused: %s", err)
             return self.async_abort(reason="smart_training")
         config = discovery_info.config.get("sea", discovery_info.config)
         self._sea = {

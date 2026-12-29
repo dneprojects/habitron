@@ -988,6 +988,10 @@
     "hub_update_for_pairing": {
       "title": "SmartHub {name} aktualisieren",
       "description": "SmartHub {version} kann sich noch nicht mit der Integration koppeln. Die SmartHub-App aktualisieren."
+    },
+    "smart_training_version": {
+      "title": "Smart Training aktualisieren",
+      "description": "Smart Training {version} und diese Version der Integration passen nicht zusammen, das Wake Word wird deshalb nicht weiter trainiert. Bitte beide aktualisieren."
     }
   },
   "device_automation": {

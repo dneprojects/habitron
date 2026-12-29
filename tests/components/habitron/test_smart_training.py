@@ -13,7 +13,7 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.habitron.const import DOMAIN
-from custom_components.habitron.smart_training import CHECK_INTERVAL
+from custom_components.habitron.smart_training.app import CHECK_INTERVAL
 from homeassistant.components.hassio.const import EVENT_SUPERVISOR_EVENT
 from homeassistant.config_entries import SOURCE_HASSIO
 from homeassistant.core import CoreState, HomeAssistant
@@ -88,7 +88,7 @@ def supervisor(hass: HomeAssistant) -> Generator[FakeSupervisor]:
     fake = FakeSupervisor(hass)
     hass.config.components.add("hassio")
     with patch(
-        "custom_components.habitron.smart_training.get_supervisor_client",
+        "custom_components.habitron.smart_training.app.get_supervisor_client",
         return_value=fake,
     ):
         yield fake
@@ -193,7 +193,7 @@ async def test_no_supervisor(
 ) -> None:
     """Without a Supervisor it is not even asked."""
     with patch(
-        "custom_components.habitron.smart_training.get_supervisor_client"
+        "custom_components.habitron.smart_training.app.get_supervisor_client"
     ) as client:
         await setup_hub(router_with(_touch()))
     client.assert_not_called()

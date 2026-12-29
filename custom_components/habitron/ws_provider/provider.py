@@ -8,6 +8,7 @@ the WebSocket command handlers in ``handlers``; both are wired in via
 """
 
 import asyncio
+from dataclasses import dataclass
 import logging
 import re
 from typing import TYPE_CHECKING, Any
@@ -56,6 +57,16 @@ SIGNAL_WAKE_WORDS = f"{DOMAIN}_wake_words_{{}}"
 SIGNAL_DEVICE_REPORT = f"{DOMAIN}_device_report_{{}}"
 
 
+@dataclass(frozen=True)
+class WakeWordNets:
+    """What a panel app says about the nets behind its wake words."""
+
+    # Net the app ships with; None from older apps.
+    base_id: str | None
+    # Takes nets trained at home.
+    custom: bool
+
+
 def loaded_providers(hass: HomeAssistant) -> list[HabitronWebRTCProvider]:
     """Return the providers of all currently loaded hubs."""
     return hass.data.get(DATA_PROVIDERS, [])
@@ -96,6 +107,7 @@ class HabitronWebRTCProvider:
         self.assist_satellites: dict[str, HbtnAssistSat] = {}
         self.voice_pipelines: dict[str, dict[str, Any]] = {}
         self.wake_words: dict[str, AssistSatelliteConfiguration] = {}
+        self.wake_word_nets: dict[str, WakeWordNets] = {}
         hass.data.setdefault(DATA_PROVIDERS, []).append(self)
 
     async def async_load_bindings(self) -> None:
@@ -157,7 +169,27 @@ class HabitronWebRTCProvider:
             active_wake_words=msg["active_wake_words"],
             max_active_wake_words=msg["max_active_wake_words"],
         )
+        base_id = msg.get("wake_word_base_id")
+        self.wake_word_nets[stream_name] = WakeWordNets(
+            base_id if isinstance(base_id, str) else None,
+            msg.get("wake_word_custom_models") == 1,
+        )
         async_dispatcher_send(self.hass, SIGNAL_WAKE_WORDS.format(stream_name))
+
+    def active_wake_word(self, stream_name: str) -> str | None:
+        """Return the wake word a panel reacts to, if it reported one."""
+        config = self.wake_words.get(stream_name)
+        return next(iter(config.active_wake_words), None) if config else None
+
+    def net_panels(self) -> dict[str, str]:
+        """Return the connected panels that take nets, with their wake word."""
+        return {
+            stream_name: wake_word
+            for stream_name, nets in self.wake_word_nets.items()
+            if nets.custom
+            and stream_name in self.active_ws_connections
+            and (wake_word := self.active_wake_word(stream_name))
+        }
 
     @callback
     def async_set_connection(

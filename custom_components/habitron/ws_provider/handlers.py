@@ -24,6 +24,13 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from ..const import DOMAIN
+from ..smart_training.const import (
+    NAME_PATTERN,
+    REPORT_STATES,
+    SIGNAL_NET_REPORT,
+    SIGNAL_PANEL_REPORT,
+)
+from ..smart_training.nets import async_read_net
 from .provider import SIGNAL_CLIENT_CHANGED, SIGNAL_DEVICE_REPORT, loaded_providers
 from .voice_pipeline import run_voice_pipeline
 from .wake_word_samples import SAMPLE_ID_PATTERN, sample_folder, store_sample
@@ -415,10 +422,14 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         provider.async_set_connection(stream_name, connection)
         if "wake_words" in msg:
             provider.async_set_wake_words(stream_name, msg)
+        else:
+            # An older app took the place of a newer one.
+            provider.wake_word_nets.pop(stream_name, None)
         connection.subscriptions[msg["id"]] = lambda: _async_on_ws_disconnect(
             provider, stream_name, connection
         )
         connection.send_result(msg["id"])  # Acknowledge registration
+        async_dispatcher_send(hass, SIGNAL_PANEL_REPORT, stream_name, True)
         _LOGGER.debug(
             "Client registered stream '%s', app version %s",
             stream_name,
@@ -741,6 +752,78 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
         if "wake_words" in msg:
             provider.async_set_wake_words(stream_name, msg)
         connection.send_result(msg["id"])
+        async_dispatcher_send(hass, SIGNAL_PANEL_REPORT, stream_name, False)
+
+    @websocket_api.websocket_command(
+        probatio.All(
+            probatio.Schema(
+                {
+                    probatio.Required("type"): "habitron/wake_word_model_file",
+                    probatio.Required("wake_word"): probatio.Match(NAME_PATTERN),
+                    probatio.Required("version"): probatio.Match(NAME_PATTERN),
+                },
+                extra=probatio.ALLOW_EXTRA,
+            )
+        )
+    )
+    @websocket_api.async_response
+    async def handle_wake_word_model_file(
+        hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+    ) -> None:
+        """Hand a wake word net trained at home to the panel."""
+        if not _client_or_send_error(connection, msg):
+            return
+        data = await async_read_net(hass, msg["wake_word"], msg["version"])
+        if data is None:
+            connection.send_error(
+                msg["id"], websocket_api.ERR_NOT_FOUND, "No such net to use"
+            )
+            return
+        connection.send_result(
+            msg["id"],
+            {"version": msg["version"], "data": base64.b64encode(data).decode()},
+        )
+
+    @websocket_api.websocket_command(
+        probatio.All(
+            probatio.Schema(
+                {
+                    probatio.Required("type"): "habitron/wake_word_model_report",
+                    probatio.Required("wake_word"): probatio.Match(NAME_PATTERN),
+                    probatio.Required("version"): probatio.Match(NAME_PATTERN),
+                    probatio.Required("state"): probatio.In(REPORT_STATES),
+                    probatio.Optional("reason"): probatio.Any(str, None),
+                    probatio.Optional("stats", default=dict): dict,
+                },
+                extra=probatio.ALLOW_EXTRA,
+            )
+        )
+    )
+    @callback
+    def handle_wake_word_model_report(
+        hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]
+    ) -> None:
+        """Pass on what the panel does with a net."""
+        if not (client := _client_or_send_error(connection, msg)):
+            return
+        _provider, stream_name = client
+        _LOGGER.debug(
+            "Panel %s: net %s is %s (%.100r)",
+            stream_name,
+            msg["version"],
+            msg["state"],
+            msg.get("reason"),
+        )
+        async_dispatcher_send(
+            hass,
+            SIGNAL_NET_REPORT,
+            msg["wake_word"],
+            msg["version"],
+            stream_name,
+            msg["state"],
+            msg["stats"],
+        )
+        connection.send_result(msg["id"])
 
     @websocket_api.websocket_command(
         probatio.All(
@@ -803,3 +886,5 @@ def register_handlers(hass: HomeAssistant) -> None:  # noqa: C901
     websocket_api.async_register_command(hass, handle_wake_word_sample)
     websocket_api.async_register_command(hass, handle_report_state)
     websocket_api.async_register_command(hass, handle_wake_words)
+    websocket_api.async_register_command(hass, handle_wake_word_model_file)
+    websocket_api.async_register_command(hass, handle_wake_word_model_report)

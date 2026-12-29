@@ -6,7 +6,9 @@ rationale and implementation detail for each release.
 
 ## Unreleased
 
-- New `smart_training.py`: starts and stops the Smart Training app through the
+- Needs a habitron_client with `send_training_info()` (after 2.10.1); the
+  requirement in `manifest.json` has to be raised with the release.
+- New package `smart_training`. `app.py` starts and stops the Smart Training app through the
   Supervisor (`aiohasupervisor`; `hassio` is an after-dependency now). Only for a
   hub that is an app of this machine: `is_addon`, and its slug, once known, must
   be among the installed apps. The app has `boot: manual`, so nothing else starts
@@ -23,7 +25,40 @@ rationale and implementation detail for each release.
 - An app killed on a stop that took too long reports `error`, just like a crash.
   It is not started again until the next start of Home Assistant.
 - `async_step_hassio` took the app's sign-on for the Smart Energy Agent and raised
-  a KeyError. It now aborts; the sign-on data is not used yet.
+  a KeyError. It now takes over the data (`training.py`) and aborts, so there is
+  no card and no entry of its own.
+- The sign-on data are kept in `.storage/habitron.smart_training` (private), not in
+  the entry: the address changes with every start of the app, and a change of the
+  entry data reloads the hub. Diagnostics show them without the key. A removed app
+  is kept as `{}`; removed means missing in the Supervisor's list of apps.
+- `hub.py` sends them to the hub inside the setup, while its event server is
+  stopped anyway, and at once on a change; `{}` for a removed app. Only to a paired
+  app hub: the pairing secret comes from this machine's Supervisor, so the key
+  stays on the machine. Hubs up to 4.0.12 answer "Unknown ...", leave the operate
+  mode and log the first 64 bytes at debug level. So the key comes last, and they
+  are not asked again until the next setup.
+- `service.py` runs once per Home Assistant, with the first app hub, and serves the
+  panels of all hubs. Handlers and voice runs reach it by dispatcher signals only.
+- Clips go to `/share/habitron_training/clips/<stream>/` while an app with interface
+  version 1 is signed on, else below `config` as before. Clips collected so far are
+  moved at the sign-on; an interrupted move goes on with the next one.
+- `reports.py`: `PUT /v1/devices` always carries all panels, also those not
+  connected since the restart (kept in the store). Panels without
+  `wake_word_base_id` are left out. Calls that fail are repeated every 5 minutes.
+- Pauses: one task per reason sends pause and resume in order and renews the pause
+  after 75 % of its time (`voice` 60 s, `backup` 600 s). No caller waits for it.
+  Backups are seen through the backup manager of Home Assistant only, not those
+  started with the command line of the Supervisor.
+- `nets.py` reads `desired.json` of the active wake words every minute and after
+  each registration, checks names, values, size and checksum of the net and of the
+  one under `active`, and sends `habitron/wake_word_model` when the wish is new to
+  the panel. Only to panels with `wake_word_custom_models: 1`. Missing or unusable
+  file, or app removed: stage `base`. Share not readable or another interface
+  version: nothing, the panel keeps its nets.
+- New commands `habitron/wake_word_model_file` (only nets of the current wish) and
+  `habitron/wake_word_model_report` (passed on per net; the newest waits for the app).
+- Another `api_version` than 1: nothing is controlled, repair issue
+  `smart_training_version`.
 
 ## v3.5.4
 
